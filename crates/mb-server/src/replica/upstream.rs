@@ -37,8 +37,27 @@ pub struct Upstream {
 pub enum Created {
     /// The note exists upstream now.
     Yes,
-    /// Upstream refused: no write access there, or the path is taken.
-    Refused,
+    /// Upstream refused: no write access there, or the path is taken. Carries what the
+    /// server said, when it said something a person can read.
+    Refused(Option<String>),
+}
+
+/// The longest refusal message kept from upstream; a server's sentence, not a document.
+const REFUSAL_MAX_CHARS: usize = 200;
+
+/// The `error` sentence of a refusal's JSON body, trimmed and bounded, or `None`.
+///
+/// why: an E17 denial is one empty `{}` for every reason, so there is often nothing to keep;
+/// when upstream does explain (a taken path, an unreadable history) the user is told why
+/// their note is held rather than only that it is.
+#[must_use]
+pub fn refusal_message(body: &[u8]) -> Option<String> {
+    let value: serde_json::Value = serde_json::from_slice(body).ok()?;
+    let text = value.get("error")?.as_str()?.trim();
+    if text.is_empty() {
+        return None;
+    }
+    Some(text.chars().take(REFUSAL_MAX_CHARS).collect())
 }
 
 impl Upstream {
@@ -194,7 +213,10 @@ impl Upstream {
         match response.status() {
             status if status.is_success() => Ok(Created::Yes),
             reqwest::StatusCode::UNAUTHORIZED => Err(ReplicaError::Unauthorized),
-            status if status.is_client_error() => Ok(Created::Refused),
+            status if status.is_client_error() => {
+                let body = response.bytes().await.unwrap_or_default();
+                Ok(Created::Refused(refusal_message(&body)))
+            }
             status => Err(ReplicaError::Upstream(format!(
                 "the server answered {status}"
             ))),
@@ -525,5 +547,40 @@ impl Socket {
     /// Closes the socket.
     pub async fn close(mut self) {
         drop(self.socket.close(None).await);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{REFUSAL_MAX_CHARS, refusal_message};
+
+    #[test]
+    fn a_refusal_keeps_the_servers_sentence() {
+        assert_eq!(
+            refusal_message(br#"{"error":"A note already exists at Plan.md"}"#).as_deref(),
+            Some("A note already exists at Plan.md")
+        );
+    }
+
+    #[test]
+    fn an_e17_denial_says_nothing() {
+        assert_eq!(refusal_message(b"{}"), None);
+    }
+
+    #[test]
+    fn a_body_that_is_not_json_says_nothing() {
+        assert_eq!(refusal_message(b"<html>Bad Request</html>"), None);
+    }
+
+    #[test]
+    fn a_blank_error_says_nothing() {
+        assert_eq!(refusal_message(br#"{"error":"   "}"#), None);
+    }
+
+    #[test]
+    fn a_long_error_is_cut_on_a_character_boundary() {
+        let long = format!(r#"{{"error":"{}"}}"#, "é".repeat(REFUSAL_MAX_CHARS * 2));
+        let kept = refusal_message(long.as_bytes()).unwrap_or_default();
+        assert_eq!(kept.chars().count(), REFUSAL_MAX_CHARS);
     }
 }

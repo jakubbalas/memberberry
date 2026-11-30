@@ -27,6 +27,11 @@
 - Cover folder-fixture cleanup when Playwright SIGKILLs a worker; exit cleanup cannot run.
 - Capture the first backtrace if the unreproduced sync registry lock-poison panic returns;
   do not clear poison or delete replicas. Existing false-conflict callouts need review.
+- Fix the flaky `crates/mb-server/tests/replica.rs`: about 3 in 8 runs fail one of
+  `creating_a_recovered_note_again_puts_it_back_where_it_was_and_syncs_it` (:748),
+  `a_recovered_note_stays_out_of_sync_without_its_bookkeeping` (:377) or
+  `media_added_here_reaches_upstream_before_the_note_that_shows_it` (:865). Reproduced on
+  unmodified `626b66d` (2026-11-30), so not caused by the held-note retry change.
 - Investigate the unexplained mobile quick-switcher hang after leaving unsent diagram
   edits. The perf harness waits for Markdown persistence, masking the trigger; prior
   evidence is in `local/debug/perf-mobile-switch.mts` and sync/perf logs.
@@ -37,6 +42,11 @@
   real Tauri window. Playwright WebKit passed; the installed app was not rebuilt.
   Also exercise external links, offline edit/reconnect, media inserted offline, PDFs and
   drawings, and S3-backed media. Rust coverage is not native-window verification.
+- Rebuild the desktop app and retry the user's held `work.md` (personal vault, held
+  `refused` on 2026-11-30) from the tree's **Retry sync** (§7.6.10). Its original 4xx was
+  never recorded, so the retry's answer is the first evidence of why it was refused. The
+  `unsynced.spec.ts` browser check stubs the app's offline routes; the real window is
+  unverified.
 - Dispatch the desktop package workflow and validate Linux/Windows builds and clean
   installations; these legs and clean-machine installs remain unproven (§7.6.1).
 - Sign in the desktop app through the development authentik (device sign-in, §6.8.1) and

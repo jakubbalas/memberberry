@@ -2537,8 +2537,8 @@ target; this is the subset with a full-vault pin and nothing released.
   held like the delete conflict above.
 - **Not in 2b:** a live relay for open notes; read-only files for view-only notes; on-demand
   residency and release (§7.6.5); pins narrower than the vault; E35's purge and recovered
-  notes (§7.6.7); media and attachments (only `.md` notes sync); presence upstream; a way to
-  resolve a held note other than editing or deleting it by hand. A pass runs its local file
+  notes (§7.6.7); media and attachments (only `.md` notes sync); presence upstream. (A held
+  note is now retried from the tree, §7.6.10.) A pass runs its local file
   work on the async runtime rather than a blocking thread, which a very large first
   download will feel.
 
@@ -2587,6 +2587,25 @@ target; this is the subset with a full-vault pin and nothing released.
   computer still open and save, and sync when your server is back." (or, with nothing
   downloaded, that no notes from the vault are on this computer). The editor's own
   connection line speaks only for the note open in it.
+- **Notes out of sync** (2026-11-30). A note whose changes made here the server does not
+  have — held by a pass (§7.6.9) or recovered (§7.6.7), the notes the picker counts as "not
+  synced" — carries a warning-coloured mark in the tree whose tooltip and accessible text
+  say why ("Not synced: the server would not accept it: <the server's own sentence, when it
+  gave one>"). Every folder above it carries the mark too, with a count, so a collapsed
+  folder still shows it, and the workspace says above the tree how many notes are held. A
+  note created here that the server refused exists only on this computer, so it is listed
+  in the tree and opened from this computer like a recovered note, never asked of the
+  server. A held note's menu offers **Retry sync**: `POST /api/v1/vaults/{slug}/offline/retry`
+  (same-origin, answered by the app, never forwarded) lifts the hold and runs a pass at once
+  under the pass lock. A refused create loses its record entry, so the pass uploads it as a
+  note only this device has; a view-only edit is marked changed here, so the pass sends it
+  if the server now lets this device edit and holds it again if not. Clearing only the
+  `held` flag would be wrong both ways — a refused note would look like one that left the
+  readable set and be recovered, and a view-only edit would look in step and never be
+  sent. The answer is the vault's state when the note synced, `409` with the reason when it
+  is held again, `503` when the server cannot be reached (the hold stays lifted; a later
+  pass tries). Nothing retries a held note on its own: a refusal is the server's answer,
+  and asking again unprompted every five seconds would not change it.
 - **The note palette** acts on these pins in the app: "Keep this note available offline" /
   "Stop keeping this note offline" pin or release the open note, and the command is listed
   and refuses for a note a folder or the whole vault keeps offline. The browser's own §7.2
@@ -2616,8 +2635,7 @@ target; this is the subset with a full-vault pin and nothing released.
   shows the display copy.
 - **A note URL without `.md`** (`/v/work/Hello`) opens the note: the workspace page names the
   note by its path (`Hello.md`), which is what the sync socket admits.
-- **As built, and not yet:** held notes are listed on the connected page only, not marked in
-  the tree. Forwarding reuses one HTTP client per server; each window socket opens its own
+- **As built, and not yet:** Forwarding reuses one HTTP client per server; each window socket opens its own
   upstream socket per server vault. Offline is decided by the last pass (every 5 s) or a
   failed forward. A short URL naming a note by title alone, in another folder, resolves only
   if the note is downloaded; otherwise it is taken as a path at the vault root.
@@ -2639,7 +2657,13 @@ target; this is the subset with a full-vault pin and nothing released.
   and **Connect a server**, each server is a group: its host, the account signed in
   ("Signed in as Alice (alice)"), an Online/Offline badge, a **Disconnect** button, the last
   pass's error if it had one, and its vault cards. A card whose vault has notes the server
-  does not have says so ("1 note not synced"), counting held and recovered notes. Local
+  does not have says so ("1 note not synced"), counting held and recovered notes. A group
+  with no cards says which of three things is true (2026-11-30): its vault list has not been
+  read since signing in ("Your vaults on this server will appear here in a moment."), in
+  which case the picker answers with `Refresh: 3` until they show, since it carries no
+  script; the list was read and holds nothing for this account ("You have no vaults on
+  this server yet."); or the server is signed out. Neither of the last two reloads. A
+  picker under a dialog never reloads, which would discard the dialog. Local
   vaults are the **On this device** group, and a dashed card at the end connects another
   server. `/desktop/connect` redirects to the picker once a server is connected, so the
   workspace footer's **Servers** link lands there. Connecting to an origin that is already

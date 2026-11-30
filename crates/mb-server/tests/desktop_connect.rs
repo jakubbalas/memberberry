@@ -561,6 +561,41 @@ async fn the_servers_vaults_appear_without_downloading_anything() {
 }
 
 #[tokio::test]
+async fn the_picker_stops_reloading_once_the_servers_vaults_show() {
+    let upstream = upstream().await;
+    let app = app().await;
+    with_server_vault(&upstream, &app).await;
+    assert!(
+        eventually_async(&app, "/", "Work").await,
+        "the vault never showed"
+    );
+    let home = app.get("/").await;
+    assert!(
+        home.headers().get("refresh").is_none(),
+        "{:?}",
+        home.headers()
+    );
+}
+
+#[tokio::test]
+async fn a_server_where_the_account_has_no_vaults_says_so_without_reloading() {
+    let upstream = upstream().await;
+    upstream.set_access("[[members]]\nuser = \"bob\"\nrole = \"owner\"\n");
+    let app = app().await;
+    connected(&upstream, &app).await;
+    assert!(
+        eventually_async(&app, "/", "You have no vaults on this server yet.").await,
+        "the picker never said the list was empty"
+    );
+    let home = app.get("/").await;
+    assert!(
+        home.headers().get("refresh").is_none(),
+        "{:?}",
+        home.headers()
+    );
+}
+
+#[tokio::test]
 async fn a_server_vault_works_online_with_nothing_on_this_device() {
     let upstream = upstream().await;
     let app = app().await;
@@ -1388,4 +1423,146 @@ async fn a_recovered_note_opens_from_this_computer_while_the_server_is_online() 
     let first = socket.next().await.expect("a frame").expect("frame");
     let text = first.to_text().unwrap_or_default().to_string();
     assert!(text.contains("admitted"), "{text}");
+}
+
+/// A note written here while Alice may only view the vault on the server: its upload is
+/// refused, and a pass holds it. Waits until the window's offline state lists it as held.
+async fn with_refused_note(upstream: &Upstream, app: &App) -> std::path::PathBuf {
+    let synced = with_synced_note(upstream, app).await;
+    upstream.set_access(
+        "[[members]]\nuser = \"alice\"\nrole = \"viewer\"\n[[members]]\nuser = \"bob\"\nrole = \"owner\"\n",
+    );
+    let note = synced.with_file_name("Written here.md");
+    std::fs::write(&note, "# Written here\n\nrefused-line\n").expect("note");
+    assert!(
+        eventually_async(
+            app,
+            "/api/v1/vaults/work/offline",
+            "{\"path\":\"Written here.md\",\"reason\""
+        )
+        .await,
+        "the refused note was never held"
+    );
+    note
+}
+
+async fn retry(app: &App, path: &str) -> reqwest::Response {
+    send_json(
+        app,
+        reqwest::Method::POST,
+        "/api/v1/vaults/work/offline/retry",
+        &serde_json::json!({ "path": path }).to_string(),
+    )
+    .await
+}
+
+#[tokio::test]
+async fn a_note_the_server_refused_is_in_the_tree_while_the_server_is_online() {
+    let upstream = upstream().await;
+    let app = app().await;
+    with_refused_note(&upstream, &app).await;
+    let listed = body(app.get("/api/v1/vaults/work/notes").await).await;
+    assert!(listed.contains("Written here.md"), "{listed}");
+}
+
+#[tokio::test]
+async fn a_note_the_server_refused_opens_from_this_computer() {
+    use futures_util::{SinkExt, StreamExt};
+    use tokio_tungstenite::tungstenite::Message;
+    let upstream = upstream().await;
+    let app = app().await;
+    with_refused_note(&upstream, &app).await;
+    let mut socket = window_socket(&app).await;
+    let schema = mb_server::sync::current_schema_version().expect("schema");
+    socket
+        .send(Message::Text(
+            serde_json::json!({"type":"subscribe","vault":"work","note":"Written here.md","schema_version":schema})
+                .to_string()
+                .into(),
+        ))
+        .await
+        .expect("subscribe");
+    let first = socket.next().await.expect("a frame").expect("frame");
+    let text = first.to_text().unwrap_or_default().to_string();
+    assert!(text.contains("admitted"), "{text}");
+}
+
+#[tokio::test]
+async fn retrying_a_refused_note_sends_it_once_the_server_accepts_it() {
+    let upstream = upstream().await;
+    let app = app().await;
+    with_refused_note(&upstream, &app).await;
+    upstream.set_access(
+        "[[members]]\nuser = \"alice\"\nrole = \"owner\"\n[[members]]\nuser = \"bob\"\nrole = \"viewer\"\n",
+    );
+    let retried = retry(&app, "Written here.md").await;
+    assert_eq!(retried.status(), StatusCode::OK);
+    let sent =
+        std::fs::read_to_string(upstream.root.join("notes/Written here.md")).unwrap_or_default();
+    assert!(sent.contains("refused-line"), "{sent}");
+}
+
+#[tokio::test]
+async fn a_retried_note_the_server_accepts_is_no_longer_held() {
+    let upstream = upstream().await;
+    let app = app().await;
+    with_refused_note(&upstream, &app).await;
+    upstream.set_access(
+        "[[members]]\nuser = \"alice\"\nrole = \"owner\"\n[[members]]\nuser = \"bob\"\nrole = \"viewer\"\n",
+    );
+    let state = body(retry(&app, "Written here.md").await).await;
+    assert!(state.contains("\"held\":[]"), "{state}");
+}
+
+#[tokio::test]
+async fn retrying_a_note_the_server_still_refuses_says_so_and_keeps_it() {
+    let upstream = upstream().await;
+    let app = app().await;
+    let note = with_refused_note(&upstream, &app).await;
+    let retried = retry(&app, "Written here.md").await;
+    assert_eq!(retried.status(), StatusCode::CONFLICT);
+    let said = body(retried).await;
+    assert!(said.contains("\"error\"") && note.exists(), "{said}");
+}
+
+#[tokio::test]
+async fn retrying_a_view_only_hold_sends_the_edit_once_alice_may_edit_again() {
+    let upstream = upstream().await;
+    let app = app().await;
+    with_unsent_note(&upstream, &app).await;
+    upstream.set_access(
+        "[[members]]\nuser = \"alice\"\nrole = \"owner\"\n[[members]]\nuser = \"bob\"\nrole = \"viewer\"\n",
+    );
+    let retried = retry(&app, "Hello.md").await;
+    assert_eq!(retried.status(), StatusCode::OK);
+    let sent = std::fs::read_to_string(upstream.root.join("notes/Hello.md")).expect("upstream");
+    assert!(sent.contains("written-here-only"), "{sent}");
+}
+
+#[tokio::test]
+async fn retrying_a_note_that_is_not_held_is_refused() {
+    let upstream = upstream().await;
+    let app = app().await;
+    with_synced_note(&upstream, &app).await;
+    assert_eq!(
+        retry(&app, "Hello.md").await.status(),
+        StatusCode::NOT_FOUND
+    );
+}
+
+#[tokio::test]
+async fn retrying_needs_the_windows_origin() {
+    let upstream = upstream().await;
+    let app = app().await;
+    with_server_vault(&upstream, &app).await;
+    let refused = client()
+        .post(format!("{}/api/v1/vaults/work/offline/retry", app.origin))
+        .header(COOKIE, &app.cookie)
+        .header(ORIGIN, "https://attacker.example")
+        .header(reqwest::header::CONTENT_TYPE, "application/json")
+        .body("{\"path\":\"Hello.md\"}")
+        .send()
+        .await
+        .expect("request");
+    assert_eq!(refused.status(), StatusCode::FORBIDDEN);
 }

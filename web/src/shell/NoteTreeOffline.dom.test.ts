@@ -21,7 +21,7 @@ afterEach(() => {
   document.body.innerHTML = "";
 });
 
-async function tree(offline: OfflineSnapshot | undefined, applied: OfflineAction[] = []): Promise<HTMLElement> {
+async function tree(offline: OfflineSnapshot | undefined, applied: OfflineAction[] = [], retried: string[] = []): Promise<HTMLElement> {
   const target = document.createElement("div");
   document.body.append(target);
   const catalog = new NoteCatalog({
@@ -31,6 +31,7 @@ async function tree(offline: OfflineSnapshot | undefined, applied: OfflineAction
       notes: [
         { path: "Hello.md", title: "Hello", conflicts: 0 },
         { path: "Plan.md", title: "Plan", conflicts: 0 },
+        { path: "Projects/Work.md", title: "Work", conflicts: 0 },
       ],
     }),
     replica: async () => undefined,
@@ -47,7 +48,7 @@ async function tree(offline: OfflineSnapshot | undefined, applied: OfflineAction
   });
   app = mount(NoteTree, {
     target,
-    props: { catalog, bookmarks, onopen: () => undefined, offline, onoffline: (action: OfflineAction) => applied.push(action) },
+    props: { catalog, bookmarks, onopen: () => undefined, offline, onoffline: (action: OfflineAction) => applied.push(action), onretry: (path: string) => retried.push(path) },
   });
   await tick();
   return target;
@@ -106,5 +107,42 @@ describe("offline in the tree", () => {
   it("offers nothing offline-related outside the desktop app", async () => {
     const target = await tree(undefined);
     expect(await menuFor(target, "Plan")).not.toContain("Make available offline");
+  });
+});
+
+describe("notes out of sync in the tree (SPEC §7.6.10)", () => {
+  const held: OfflineSnapshot = { ...online, held: [{ path: "Plan.md", reason: "the server would not accept it" }] };
+
+  it("marks a held note with why it is not synced", async () => {
+    const target = await tree(held);
+    expect(row(target, "Plan").querySelector(".tree-unsynced")?.getAttribute("title")).toBe("Not synced: the server would not accept it");
+  });
+
+  it("does not mark a note in step with the server", async () => {
+    const target = await tree(held);
+    expect(row(target, "Hello").querySelector(".tree-unsynced")).toBeNull();
+  });
+
+  it("marks the folder a held note is in, so a collapsed folder still shows it", async () => {
+    const target = await tree({ ...online, held: [{ path: "Projects/Work.md", reason: "the server would not accept it" }] });
+    expect(row(target, "Projects").querySelector(".tree-unsynced")?.textContent).toBe("1 note inside is not synced");
+  });
+
+  it("offers to retry a held note", async () => {
+    const target = await tree(held);
+    expect(await menuFor(target, "Plan")).toContain("Retry sync");
+  });
+
+  it("does not offer a retry for a note in step with the server", async () => {
+    const target = await tree(held);
+    expect(await menuFor(target, "Hello")).not.toContain("Retry sync");
+  });
+
+  it("hands the retried note to the workspace", async () => {
+    const retried: string[] = [];
+    const target = await tree(held, [], retried);
+    await menuFor(target, "Plan");
+    [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((b) => b.textContent === "Retry sync")?.click();
+    expect(retried).toEqual(["Plan.md"]);
   });
 });

@@ -45,13 +45,19 @@ pub(crate) struct SyncStatus {
     /// Each server vault's recovered notes (§7.6.7), by local address. In memory because the
     /// window's every sync frame asks; refreshed before each pass and after each choice.
     recovered: Mutex<BTreeMap<String, BTreeSet<String>>>,
+    /// Each server vault's notes created here that upstream refused, by local address: like
+    /// recovered notes they exist only here, so the app lists and answers for them itself.
+    refused: Mutex<BTreeMap<String, BTreeSet<String>>>,
+    /// Servers whose vault list has been read since they were signed in to, so the picker
+    /// can tell "not asked yet" from "this account has no vaults there" (§7.6.11).
+    listed: Mutex<BTreeSet<String>>,
 }
 
 #[derive(Debug, Clone, Default)]
 struct VaultStatus {
     last_pass: Option<Instant>,
     error: Option<String>,
-    held: Vec<(String, Held)>,
+    held: Vec<crate::replica::HeldNote>,
 }
 
 impl SyncStatus {
@@ -125,6 +131,9 @@ impl SyncStatus {
         if let Ok(mut cached) = self.upstream.lock() {
             cached.remove(origin);
         }
+        if let Ok(mut listed) = self.listed.lock() {
+            listed.remove(origin);
+        }
         self.forget_vaults(locals);
     }
 
@@ -152,30 +161,50 @@ impl SyncStatus {
         self.wake.notify_one();
     }
 
-    /// Held notes of one vault, from its last pass.
-    /// Re-reads `config`'s recovered notes from its folder.
+    /// Re-reads `config`'s recovered and refused notes from its folder.
     pub(super) fn refresh_recovered(&self, state: &AppState, config: &ReplicaConfig) {
-        let paths: BTreeSet<String> = state
-            .replica_root(&config.local)
+        let root = state.replica_root(&config.local).ok();
+        let paths: BTreeSet<String> = root
+            .as_deref()
             .map(|root| {
-                replica::recovered::load(&root)
+                replica::recovered::load(root)
                     .into_iter()
                     .map(|r| r.path)
                     .collect()
             })
             .unwrap_or_default();
+        let refused = root
+            .as_deref()
+            .map(replica::refused_notes)
+            .unwrap_or_default();
         if let Ok(mut recovered) = self.recovered.lock() {
             recovered.insert(config.local.clone(), paths);
         }
+        if let Ok(mut known) = self.refused.lock() {
+            known.insert(config.local.clone(), refused);
+        }
     }
 
-    /// Whether `note` is a recovered note of server vault `slug`: it exists only here.
-    pub(super) fn is_recovered(&self, slug: &str, note: &str) -> bool {
-        self.recovered.lock().is_ok_and(|recovered| {
-            recovered
-                .get(slug)
-                .is_some_and(|paths| paths.contains(note))
-        })
+    /// Whether `note` of server vault `slug` exists only here — recovered, or created here
+    /// and refused upstream — so upstream must not be asked about it.
+    pub(super) fn is_only_here(&self, slug: &str, note: &str) -> bool {
+        let within = |map: &Mutex<BTreeMap<String, BTreeSet<String>>>| {
+            map.lock()
+                .is_ok_and(|map| map.get(slug).is_some_and(|paths| paths.contains(note)))
+        };
+        within(&self.recovered) || within(&self.refused)
+    }
+
+    /// The notes of server vault `slug` that upstream's list cannot include: recovered notes
+    /// and notes created here that upstream refused.
+    pub(super) fn only_here_of(&self, slug: &str) -> Vec<String> {
+        let mut paths: BTreeSet<String> = self.recovered_of(slug).into_iter().collect();
+        if let Ok(refused) = self.refused.lock()
+            && let Some(more) = refused.get(slug)
+        {
+            paths.extend(more.iter().cloned());
+        }
+        paths.into_iter().collect()
     }
 
     /// The recovered notes of server vault `slug`.
@@ -196,7 +225,8 @@ impl SyncStatus {
         self.passing.lock().await
     }
 
-    pub(super) fn held(&self, slug: &str) -> Vec<(String, Held)> {
+    /// Held notes of one vault, from its last pass.
+    pub(super) fn held(&self, slug: &str) -> Vec<crate::replica::HeldNote> {
         self.by_vault
             .lock()
             .ok()
@@ -253,6 +283,11 @@ async fn pass_all(state: &AppState, connect: &Connect) {
                         vault.slug
                     );
                 }
+            }
+            // why: after registering, so a picker that sees the server as listed also
+            // sees its vaults.
+            if let Ok(mut known) = connect.sync.listed.lock() {
+                known.insert(server.origin.clone());
             }
             // A vault this user can no longer read at all is settled like a note that left
             // the readable set (§7.6.7 case 4, E35). Only on a list the server gave: an
@@ -344,8 +379,8 @@ pub(super) async fn pass_server(
             unsent.unconfirmed = unsent.unconfirmed.or(unconfirmed);
         }
         if let Ok(report) = &outcome {
-            for (path, why) in &report.held {
-                unsent.push(config, path, held_reason(*why));
+            for note in &report.held {
+                unsent.push(config, &note.path, &held_sentence(note));
             }
             for (path, why) in &report.failed {
                 unsent.push(config, path, &format!("did not sync: {why}"));
@@ -590,6 +625,14 @@ pub(super) fn held_reason(why: Held) -> &'static str {
     }
 }
 
+/// Why a held note is held, with what upstream said when it said something.
+pub(super) fn held_sentence(note: &crate::replica::HeldNote) -> String {
+    match &note.refusal {
+        Some(said) => format!("{}: {said}", held_reason(note.why)),
+        None => held_reason(note.why).to_string(),
+    }
+}
+
 /// `https://notes.example.com:8443` → `notes.example.com-8443`.
 fn host_folder(origin: &str) -> String {
     origin
@@ -699,7 +742,7 @@ struct OfflineState {
 #[derive(Debug, serde::Serialize)]
 struct HeldNote {
     path: String,
-    reason: &'static str,
+    reason: String,
 }
 
 #[derive(Debug, serde::Deserialize)]
@@ -734,9 +777,9 @@ fn offline_state(state: &AppState, connect: &Connect, slug: &str) -> Option<Offl
             .sync
             .held(slug)
             .into_iter()
-            .map(|(path, why)| HeldNote {
-                path,
-                reason: held_reason(why),
+            .map(|note| HeldNote {
+                reason: held_sentence(&note),
+                path: note.path,
             })
             .collect(),
     })
@@ -828,6 +871,98 @@ pub(super) async fn offline_set(
 }
 
 #[derive(Debug, serde::Deserialize)]
+pub(super) struct RetryRequest {
+    /// The held note.
+    path: String,
+}
+
+/// `POST /api/v1/vaults/{slug}/offline/retry`: tries a held note again now (§7.6.10).
+///
+/// Lifts the hold and runs a pass at once, so the answer says how it went: the vault's
+/// offline state when the note synced, `409` with upstream's reason when it is held again,
+/// `503` when the server cannot be reached (the hold stays lifted, and a later pass tries).
+/// Answered by this app, never forwarded.
+pub(super) async fn offline_retry(
+    axum::extract::State(state): axum::extract::State<Arc<AppState>>,
+    axum::extract::Path(slug): axum::extract::Path<String>,
+    headers: axum::http::HeaderMap,
+    axum::Json(request): axum::Json<RetryRequest>,
+) -> axum::response::Response {
+    use axum::http::StatusCode;
+    let Some(connect) = connect_of(&state) else {
+        return json(StatusCode::NOT_FOUND, &serde_json::json!({}));
+    };
+    if !super::onboarding::same_origin(&headers) {
+        return json(StatusCode::FORBIDDEN, &serde_json::json!({}));
+    }
+    let Some(config) = connect.sync.server_vault(&slug) else {
+        return json(StatusCode::NOT_FOUND, &serde_json::json!({}));
+    };
+    let unreachable = || {
+        json(
+            StatusCode::SERVICE_UNAVAILABLE,
+            &serde_json::json!({ "error": "Your server can't be reached. Memberberry will try again when it can." }),
+        )
+    };
+    let Some(server) = connect.signed_in_at(&config.origin) else {
+        return unreachable();
+    };
+    let Some(upstream) = connect
+        .options
+        .secrets
+        .get(&server.origin)
+        .ok()
+        .flatten()
+        .and_then(|token| connect.sync.upstream_for(&server.origin, &token))
+    else {
+        return unreachable();
+    };
+    {
+        // why: one lock over the record change and the pass, so the background loop cannot
+        // run a pass between them and report the note's old hold as the retry's answer.
+        let _passing = connect.sync.exclusive().await;
+        match replica::retry_held(&state, &config, &request.path) {
+            Ok(true) => {}
+            Ok(false) => {
+                return json(
+                    StatusCode::NOT_FOUND,
+                    &serde_json::json!({ "error": "This note is not waiting to sync." }),
+                );
+            }
+            Err(_) => {
+                return json(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    &serde_json::json!({ "error": "Memberberry could not retry this note." }),
+                );
+            }
+        }
+        pass_server(&state, connect, &config.origin, &upstream).await;
+    }
+    if !connect.sync.is_online(&slug) {
+        return unreachable();
+    }
+    if let Some(note) = connect
+        .sync
+        .held(&slug)
+        .into_iter()
+        .find(|note| note.path == request.path)
+    {
+        let mut sentence = held_sentence(&note);
+        if let Some(first) = sentence.get(..1) {
+            sentence.replace_range(..1, &first.to_uppercase());
+        }
+        return json(
+            StatusCode::CONFLICT,
+            &serde_json::json!({ "error": format!("Still not synced: {sentence}.") }),
+        );
+    }
+    match offline_state(&state, connect, &slug) {
+        Some(current) => json(StatusCode::OK, &current),
+        None => json(StatusCode::NOT_FOUND, &serde_json::json!({})),
+    }
+}
+
+#[derive(Debug, serde::Deserialize)]
 pub(super) struct PlaceRequest {
     /// The recovered note.
     path: String,
@@ -912,6 +1047,46 @@ pub(super) async fn recovered_place(
     }
 }
 
+/// One server's group on the vault picker (§7.6.11).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct ServerGroup {
+    pub(super) origin: String,
+    /// The group's opening HTML — the server's name, account, state and actions — which the
+    /// caller closes after the vault cards.
+    pub(super) head: String,
+    pub(super) contents: GroupContents,
+}
+
+/// What a server's group can say about its vaults, when it has no cards to show.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum GroupContents {
+    /// Signed in, and the vault list not read yet: it is on its way.
+    Waiting,
+    /// The vault list was read; whatever cards there are, are all there are.
+    Listed,
+    /// Signed out: no list will come until the user signs in again.
+    SignedOut,
+}
+
+impl GroupContents {
+    /// What the group says when it has no vault cards.
+    pub(super) fn empty_line(self) -> &'static str {
+        match self {
+            Self::Waiting => "Your vaults on this server will appear here in a moment.",
+            Self::Listed => "You have no vaults on this server yet.",
+            Self::SignedOut => "Sign in to this server again to see its vaults.",
+        }
+    }
+
+    /// Whether the picker should reload itself to show what this group is waiting for.
+    ///
+    /// why: the picker is server-rendered with no script (its CSP forbids it), so a line
+    /// promising vaults "in a moment" is a lie unless the page reloads to show them.
+    pub(super) fn awaits_reload(self, has_cards: bool) -> bool {
+        self == Self::Waiting && !has_cards
+    }
+}
+
 /// What the vault picker says about one server vault.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct ServerVaultSummary {
@@ -983,7 +1158,7 @@ impl AppState {
     /// The picker's groups, one per known server (§7.6.11): its origin and the group's
     /// opening HTML — the server's name, account, state and actions — which the caller
     /// closes after the vault cards.
-    pub(super) fn server_groups(&self) -> Vec<(String, String)> {
+    pub(super) fn server_groups(&self) -> Vec<ServerGroup> {
         let Some(connect) = connect_of(self) else {
             return Vec::new();
         };
@@ -1006,10 +1181,22 @@ impl AppState {
                 let error = mine
                     .iter()
                     .find_map(|v| statuses.get(&v.local).and_then(|s| s.error.clone()));
-                (
-                    server.origin.clone(),
-                    server_group_head(&server, online, error.as_deref()),
-                )
+                let listed = connect
+                    .sync
+                    .listed
+                    .lock()
+                    .is_ok_and(|listed| listed.contains(&server.origin));
+                ServerGroup {
+                    head: server_group_head(&server, online, error.as_deref()),
+                    contents: if server.signed_out {
+                        GroupContents::SignedOut
+                    } else if listed {
+                        GroupContents::Listed
+                    } else {
+                        GroupContents::Waiting
+                    },
+                    origin: server.origin,
+                }
             })
             .collect()
     }
@@ -1156,6 +1343,45 @@ mod summary_tests {
         assert_eq!(
             summary(false, 12, 1, false),
             "Offline · 1 note on this device"
+        );
+    }
+}
+
+#[cfg(test)]
+mod group_tests {
+    use super::GroupContents;
+
+    #[test]
+    fn a_server_not_listed_yet_reloads_the_picker_until_its_vaults_show() {
+        assert!(GroupContents::Waiting.awaits_reload(false));
+    }
+
+    #[test]
+    fn a_server_whose_vaults_show_does_not_reload_the_picker() {
+        assert!(!GroupContents::Waiting.awaits_reload(true));
+    }
+
+    #[test]
+    fn a_listed_server_with_no_vaults_does_not_reload_forever() {
+        assert!(!GroupContents::Listed.awaits_reload(false));
+    }
+
+    #[test]
+    fn a_signed_out_server_does_not_reload_the_picker() {
+        assert!(!GroupContents::SignedOut.awaits_reload(false));
+    }
+
+    #[test]
+    fn only_a_waiting_server_promises_vaults_in_a_moment() {
+        let lines = [
+            GroupContents::Waiting,
+            GroupContents::Listed,
+            GroupContents::SignedOut,
+        ]
+        .map(GroupContents::empty_line);
+        assert_eq!(
+            lines.map(|line| line.contains("in a moment")),
+            [true, false, false]
         );
     }
 }

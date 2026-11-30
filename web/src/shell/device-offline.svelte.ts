@@ -89,6 +89,31 @@ export class DeviceOffline {
     return undefined;
   }
 
+  /**
+   * Tries a held note again now (`SPEC.md` §7.6.10). The app runs a pass before answering,
+   * so this resolves to `undefined` once the note has synced, or to the reason it has not.
+   */
+  async retry(path: string): Promise<string | undefined> {
+    let response: Response;
+    try {
+      response = await this.#fetch(`${this.#url()}/retry`, {
+        method: "POST",
+        headers: { "content-type": "application/json", accept: "application/json" },
+        body: JSON.stringify({ path }),
+      });
+    } catch {
+      return "Memberberry could not try this note again. Try again.";
+    }
+    const body: unknown = await response.json().catch(() => undefined);
+    if (!response.ok) {
+      await this.refresh();
+      const error = typeof body === "object" && body !== null ? (body as Record<string, unknown>)["error"] : undefined;
+      return typeof error === "string" ? error : "Memberberry could not try this note again. Try again.";
+    }
+    this.#snapshot = readOfflineState(body) ?? this.#snapshot;
+    return undefined;
+  }
+
   /** Loads now and keeps re-reading until the returned teardown runs. */
   watch(setTimer: typeof setInterval = setInterval, clearTimer: typeof clearInterval = clearInterval): () => void {
     void this.refresh();
