@@ -30,6 +30,84 @@ pub struct DesktopPaths {
     pub web_root: PathBuf,
 }
 
+/// Which of the two installable desktop apps this is (§7.6.12, A51).
+///
+/// The development app installs beside the everyday one so a build under test never runs
+/// against the everyday app's replicas, unsent edits or device tokens. Everything that would
+/// otherwise collide is decided here.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DesktopEdition {
+    /// The everyday app, `tauri.conf.json`.
+    Release,
+    /// The side-by-side build under test, `tauri.dev.conf.json`.
+    Development,
+}
+
+impl DesktopEdition {
+    /// The bundle identifier of the everyday app.
+    pub const RELEASE_IDENTIFIER: &'static str = "app.memberberry.desktop";
+    /// The bundle identifier of the development app.
+    pub const DEVELOPMENT_IDENTIFIER: &'static str = "app.memberberry.desktop.dev";
+
+    /// The edition a bundle identifier names.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Config`] for any other identifier. why: guessing an edition could point a
+    /// development build at the everyday app's keychain entries and notes.
+    pub fn from_identifier(identifier: &str) -> Result<Self, Error> {
+        match identifier {
+            Self::RELEASE_IDENTIFIER => Ok(Self::Release),
+            Self::DEVELOPMENT_IDENTIFIER => Ok(Self::Development),
+            other => Err(Error::Config(format!(
+                "unknown desktop app identifier {other:?}; expected {:?} or {:?}",
+                Self::RELEASE_IDENTIFIER,
+                Self::DEVELOPMENT_IDENTIFIER
+            ))),
+        }
+    }
+
+    /// The name shown on the window and the device: "Memberberry" or "Memberberry Dev".
+    #[must_use]
+    pub const fn product_name(self) -> &'static str {
+        match self {
+            Self::Release => "Memberberry",
+            Self::Development => "Memberberry Dev",
+        }
+    }
+
+    /// The keychain service device tokens are filed under: the bundle identifier.
+    #[must_use]
+    pub const fn keychain_service(self) -> &'static str {
+        match self {
+            Self::Release => Self::RELEASE_IDENTIFIER,
+            Self::Development => Self::DEVELOPMENT_IDENTIFIER,
+        }
+    }
+
+    /// The folder in the user's home where this app creates vaults.
+    #[must_use]
+    pub const fn notes_folder(self) -> &'static str {
+        self.product_name()
+    }
+
+    /// What this device is called on a server's approval page (§6.8.1), such as
+    /// "Memberberry Dev on Jo's MacBook", within the server's 64-character limit.
+    #[must_use]
+    pub fn device_name(self, computer: &str) -> String {
+        let computer = computer.trim();
+        let computer = if computer.is_empty() || computer.chars().any(char::is_control) {
+            "this computer"
+        } else {
+            computer
+        };
+        format!("{} on {computer}", self.product_name())
+            .chars()
+            .take(64)
+            .collect()
+    }
+}
+
 /// Who is running the app, as the host process knows it.
 #[derive(Debug, Clone)]
 pub struct DesktopIdentity {
@@ -484,9 +562,97 @@ fn io_error(path: &Path, error: &std::io::Error) -> Error {
 // why: a test that cannot set up its fixture should fail loudly, not return an error.
 #[allow(clippy::expect_used)]
 mod tests {
-    use super::{LinkTarget, link_target, load_settings};
+    use super::{DesktopEdition, LinkTarget, link_target, load_settings};
 
     const APP: &str = "http://127.0.0.1:9010";
+
+    fn bundle_identifier(file: &str) -> String {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../desktop")
+            .join(file);
+        let text = std::fs::read_to_string(&path).expect("desktop bundle config is readable");
+        let config: serde_json::Value = serde_json::from_str(&text).expect("bundle config is JSON");
+        config
+            .get("identifier")
+            .and_then(serde_json::Value::as_str)
+            .expect("bundle config names an identifier")
+            .to_string()
+    }
+
+    #[test]
+    fn both_bundle_configs_name_the_edition_they_build() {
+        assert_eq!(
+            [
+                bundle_identifier("tauri.conf.json"),
+                bundle_identifier("tauri.dev.conf.json")
+            ]
+            .map(|id| DesktopEdition::from_identifier(&id).ok()),
+            [
+                Some(DesktopEdition::Release),
+                Some(DesktopEdition::Development)
+            ]
+        );
+    }
+
+    #[test]
+    fn an_unknown_identifier_is_refused_rather_than_guessed() {
+        for id in [
+            "",
+            "app.memberberry",
+            "app.memberberry.desktop.",
+            "APP.MEMBERBERRY.DESKTOP",
+        ] {
+            assert!(DesktopEdition::from_identifier(id).is_err(), "{id:?}");
+        }
+    }
+
+    #[test]
+    fn the_two_editions_share_no_keychain_service_notes_folder_or_name() {
+        let [release, dev] = [DesktopEdition::Release, DesktopEdition::Development];
+        assert_eq!(
+            [
+                release.keychain_service() == dev.keychain_service(),
+                release.notes_folder() == dev.notes_folder(),
+                release.product_name() == dev.product_name(),
+            ],
+            [false; 3]
+        );
+    }
+
+    #[test]
+    fn the_release_edition_keeps_the_names_existing_installations_use() {
+        let release = DesktopEdition::Release;
+        assert_eq!(
+            (
+                release.keychain_service(),
+                release.notes_folder(),
+                release.product_name()
+            ),
+            ("app.memberberry.desktop", "Memberberry", "Memberberry")
+        );
+    }
+
+    #[test]
+    fn device_names_say_which_app_and_fit_the_servers_limit() {
+        let long = "Ж".repeat(100);
+        assert_eq!(
+            (
+                DesktopEdition::Development.device_name("  Jo's MacBook \n"),
+                DesktopEdition::Release.device_name("bad\u{7}name"),
+                DesktopEdition::Release.device_name(""),
+                DesktopEdition::Development
+                    .device_name(&long)
+                    .chars()
+                    .count(),
+            ),
+            (
+                "Memberberry Dev on Jo's MacBook".to_string(),
+                "Memberberry on this computer".to_string(),
+                "Memberberry on this computer".to_string(),
+                64,
+            )
+        );
+    }
 
     #[test]
     fn the_apps_own_pages_stay_in_the_window() {

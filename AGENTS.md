@@ -45,7 +45,7 @@ alone does not trigger them, nor does the end of an assistant turn or feedback i
 - [ ] Public items documented; non-obvious decisions carry a `// why:` comment
 - [ ] Performance budgets (`SPEC.md` §21) still met if a hot path changed
 - [ ] `SPEC.md` updated if behaviour, format, schema or permissions changed
-- [ ] **`HANDOFF.md` rewritten to match reality** (§9) — including anything you left open
+- [ ] **`HANDOFF.md` contains only unfinished work** (§9) — remove resolved items; no session summary
 - [ ] No TODO/FIXME left without a linked issue and a reason
 
 Report which focused checks ran and whether full checks are deferred during feedback.
@@ -269,12 +269,7 @@ assignments stable and record new ones here before adding a listener:
 | `9011` | Vite frontend when it runs separately from the server |
 | `9012` | Throwaway server the Playwright E2E suite provisions and drives |
 | `9013` | Throwaway server the performance harness provisions over a 10k-note vault |
-| `9016` | Isolated PWA browser fixture (t-014); loopback only |
-| `9014` | Existing editor preview; owned by another task |
-| `9015` | Existing folder preview; owned by another task |
-| `9017` | Reserved by another supporting fixture; check ownership before use |
-| `9018` | Isolated typed-numbered-list fixture (t-018) |
-| `9019` | Isolated relative-date fixture (t-019) |
+| `9014` | Development authentik identity provider (SPEC §6.8.2); loopback only |
 | `9020` | Combined editor release/selected-key fixture (t-020/t-021); loopback only |
 
 Production ports remain explicit deployment configuration. Tests that do not need a stable
@@ -300,6 +295,7 @@ make perf         # the SPEC 21 budgets, both device classes, in a real browser
 make perf-bundle  # just the critical-path bundle budget — deterministic, no browser
 make gen-vault    # synthetic 10k-note vault for perf/scale work
 make dev          # Rust auto-restart + Vite HMR; complete app on 9011
+make dev-authentik-reset # drop the dev authentik's data (`make dev` starts it on 9014)
 make prod         # release web/server build, then serve on 9010
 make prod-build   # release build without starting the server
 ```
@@ -424,25 +420,20 @@ Stated plainly so they are not attempted:
 
 ## 9. Handoff — `HANDOFF.md`
 
-A fresh session reads `CLAUDE.md` → `AGENTS.md` → `SPEC.md` and nothing else. None of those
-carry "where things stand", so that lives in one file at the repo root, and keeping it true
-is part of the definition of done (§1).
+`HANDOFF.md` is the single list of work still needing action at the repo root. Read it
+after `CLAUDE.md` → `AGENTS.md` → `SPEC.md`. Keeping it current is part of the
+definition of done (§1).
 
-**What goes in it**
+**Only unfinished work goes in it.** Each item names a concrete next action and, when
+needed, its blocker or the evidence needed to close it. Keep known failing checks and
+pending manual validation visible; keep only the latest relevant result.
 
-- What was last completed, and what is next.
-- Open items you chose not to fix, each with the reason. An open item nobody wrote down gets
-  rediscovered as a surprise three milestones later.
-- How to run the thing locally, including any step not obvious from the `Makefile`.
-- Anything that would mislead someone picking the work up cold — a passing test that does not
-  prove what it appears to, a toolchain gotcha, a command that needs a pty.
+Do not include completed-work summaries, implementation tours, historical test counts,
+commit/push status, resolved failures, or general development instructions. Delete an item
+when it is resolved. Link to the relevant spec section instead of repeating it.
 
-**What does not**
+Durable behavior, formats, decisions and accepted limits belong in `SPEC.md`; reusable
+setup instructions belong in `README.md` or the commands section here. Do not turn every
+accepted limitation into a new task. Preserve unresolved decisions as explicit questions.
 
-- Anything durable. A file format, a wire protocol, a decision, a known limit, a performance
-  number — those belong in `SPEC.md`, and moving them there is the point. If a fact will
-  still be true two milestones from now, it is spec, not handoff.
-- History. `git log` has that. Rewrite the file; never append to it.
-
-**One file, not one per milestone.** A `M5_HANDOFF.md` goes stale the moment the milestone
-ends, nothing points at it, and so nobody reads it.
+Rewrite this one file; never append session reports or create milestone handoff files.

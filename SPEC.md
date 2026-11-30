@@ -1524,6 +1524,10 @@ Stated plainly so no one assumes more than is delivered:
   sign-in. Removing them from a group at the provider removes the group's access at their next
   sign-in through it; until then, existing sessions keep it. When that cannot wait, an
   administrator disables the account (a disabled account has no groups and cannot sign in).
+- **Deactivation at the provider does not end access here.** A person deactivated at the
+  provider cannot sign in again, but their existing session and device tokens keep working,
+  with the access they had, until an administrator disables the account (confirmed against
+  authentik, §6.8.2).
 
 ### 6.8 Authentication
 
@@ -1541,7 +1545,9 @@ Stated plainly so no one assumes more than is delivered:
 - **`--password-stdin`** (resolved in M7; this was a known gap through M5) reads the password
   from stdin instead of prompting, which is what makes scripted and containerized
   provisioning possible — previously it needed a pty (`expect`, `script`). `reset-password`
-  expects two lines: the administrator's password, then the new one. The password still never
+  expects two lines: the administrator's password, then the new one; every other command
+  expects exactly one line and refuses a second rather than storing a password with a line
+  break no form can type. The password still never
   appears in an argument, where it would be visible in the process list. `mb-cli`'s
   `the_binary_provisions_a_server_from_a_pipe_with_no_terminal` spawns the real binary to
   prove it, because an in-process test with an injected reader cannot tell stdin from a tty —
@@ -1726,6 +1732,22 @@ talks to the provider the operator configured; it never calls Google itself.
   none. Group names are compared exactly (Keycloak's `/family` is not `family`).
 - **Audited:** provider sign-ins (success, refusal and why), links, account creation from a
   provider (§6.9).
+- **Against a real authentik (2026.8.5, 2026-11-15).** The development provider started by
+  `make dev` (`dev/authentik/`, port 9014, README) confirmed the sign-in round trip, a new
+  account with no access and no administrator flag, linking by email, `group:<name>` grants
+  (a name with a space, `Field Team`, is kept as is), a group removal taking effect at the
+  next sign-in and not before, and `password_login = false`. Two things an operator must
+  configure at authentik, both in the development blueprint:
+  - **authentik's stock `email` scope sends `email_verified: false` for everyone**, so with
+    it no existing account is ever linked — silently; each first sign-in creates a new
+    account instead. Linking needs a scope mapping that asserts verification, which is
+    honest only where people cannot set their own email (administrator-managed directory,
+    or an enrolment flow that verifies it).
+  - **A provider must list `authorization_code` among its grant types.** One created by a
+    blueprint starts with none, and authentik refuses every authorization request as
+    malformed; Memberberry reports it as a cancelled or refused sign-in.
+  Deactivating a user at authentik does not touch their Memberberry session or device
+  tokens: both keep working, with the access they had, until disabled here (§6.7).
 
 ### 6.9 Audit log (A23)
 
@@ -2658,6 +2680,34 @@ target; this is the subset with a full-vault pin and nothing released.
   the kept notes first. Otherwise one person's offline notes would be uploaded with another
   person's token.
 
+#### 7.6.12 The development app beside the everyday one (A51)
+
+The app runs the web UI bundled into it, never the connected server's, so testing a UI
+change means installing a new build. **Memberberry Dev** is that build, installed beside
+**Memberberry** so a build under test never touches the everyday app's replicas, unsent
+edits or device tokens.
+
+- **One binary, two bundles.** `desktop/tauri.dev.conf.json` overlays `tauri.conf.json`
+  with its own product name and bundle identifier, `app.memberberry.desktop.dev`.
+  `mb_server::desktop::DesktopEdition` reads the identifier at launch and decides everything
+  else from it. An identifier that is neither is refused at startup rather than guessed,
+  since a guess could point a test build at the everyday app's keychain entries.
+- **Nothing shared.** Each app has its own data directory (the OS app-data directory of its
+  identifier: `server.toml`, `auth.db`, `desktop.toml`, the remembered port, the audit log),
+  its own keychain service (its identifier), and its own notes home: `~/Memberberry/` and
+  `~/Memberberry Dev/`. Its own window title, and its device name on a server's approval
+  page: "Memberberry Dev on <computer>", so the server's device list tells them apart.
+  The everyday app keeps exactly the names it used before, so existing installations are
+  unchanged.
+- **Both may connect to the same server** (§7.6.11). Each is a separate device with its own
+  token. Two replicas of one vault on one computer are just two devices syncing.
+- **Building.** `make desktop-build-dev` builds it, `make desktop-install-dev` also replaces
+  it in `/Applications` and relaunches it (`make desktop-install` does the same for the
+  everyday app). Installing asks the running app to quit first, so its server stops and
+  flushes pending note writes. Both are macOS-only conveniences; the packages build on every
+  OS.
+- **Same icon.** The two apps differ in name only; the Dock does not tell them apart.
+
 ## 8. Workspace and navigation shell (A10 — adaptive)
 
 One state model, two layouts.
@@ -3242,12 +3292,16 @@ review and a physical-phone pass of drag.
 from native text highlighting. On fine pointers, drag from blank space anywhere across the
 writing pane, including either margin, gaps and the unused width after rendered text inside
 a paragraph or list row. Vertical movement selects complete movement units by the rows crossed,
-in either direction, without requiring the rectangle to cross text horizontally. A plain click
+in either direction, without requiring the rectangle to cross text horizontally. Scrolling
+while the button is held keeps the rectangle's start on the row where it began, so the
+range extends over the rows scrolled past rather than the rectangle moving. A plain click
 in blank space still places the caret at that row. Movement handles hide during the gesture
 and return for its selected group on release; they also hide during native text highlighting.
 The rectangle and selected rows use translucent
 Memberberry purple tokens in every theme. A gesture beginning in text retains native text
-selection. Shift-click extends an existing block selection to an endpoint.
+selection. Shift-click extends an existing block selection to an endpoint; without one,
+a Shift-press anywhere, blank space and margins included, extends native text selection
+from the caret and never starts a marquee.
 
 **Selected-block keyboard actions (2026-10-19, t-021).** Delete or Backspace on a
 purple block selection removes the complete captured range in one isolated undo step.
@@ -4143,7 +4197,10 @@ and history all remain strictly per-vault (A22).
   rename still renders when it syncs `:old:` back. The new name may not collide with any
   local or shared name, except one of the emoji's own aliases (which swaps the two).
   Rewrites are planned before the manifest changes. A note-write failure after the manifest
-  changed leaves the old name working through its alias.
+  changed leaves the old name working through its alias. Retrying the same rename is
+  refused because the old name is no longer canonical; finish the remaining rewrites by
+  hand or rename back. The audit log identifies touched files. Rename scans every note
+  file, so its cost grows with vault size.
 - **Storage compatibility:** each image uses a generated `emoji-<UUID>` storage identifier
   and a one-entry manifest through the existing vault upload API. Pack identifiers are not
   part of the import UI. Existing manifests, artwork, authorization and export keep their
@@ -4410,6 +4467,9 @@ That is a scoped exception, not a relaxed budget.
   as an ordinary code block, and the preview re-renders after a debounce, never per keystroke.
   A syntax error shows the source with Mermaid's message inline. A failed render never throws,
   never blanks the block and never blocks editing.
+- **Navigation/layout limits.** Arrow-key entry reaches sibling blocks only; use *Edit code*
+  for a diagram nested in a list or callout. Window resize alone does not re-render a
+  diagram; it lays out again on its next edit or open.
 - **Offline.** Like every lazy chunk, it is precached after the load event (§7.4), so diagrams
   render offline. Excalidraw's `mermaid-to-excalidraw` already depends on `mermaid`, and npm
   dedupes the two to one copy. So the precache does not grow, provided the version stays
@@ -6368,15 +6428,12 @@ Current state, open items and how to run a local instance live in `HANDOFF.md` (
 
 ### 23.1 `HANDOFF.md`
 
-One file at the repo root, always describing **where the work stands right now**: what was
-last finished, what is next, what is open, and anything that would trip someone picking the
-work up cold. It is rewritten, not appended to — a changelog is what `git log` is for.
-
-It exists because `CLAUDE.md` → `AGENTS.md` → `SPEC.md` is everything a fresh session reads,
-and none of those carry transient state. `AGENTS.md` §1 makes updating it part of done.
-
-Anything durable — a file format, a protocol, a decision, a known limit — belongs in this
-document instead, and should be moved here rather than left in a handoff note.
+`HANDOFF.md` contains only unfinished work: concrete next actions, unresolved decisions,
+and pending validation, with blockers or closure evidence where needed. Remove resolved
+items; retain only the latest relevant failing-check result. It is not a changelog,
+implementation guide or record of completed work. `AGENTS.md` §9 defines its upkeep.
+Durable behavior, formats, decisions and accepted limits belong in this specification;
+reusable setup instructions belong in `README.md` or `AGENTS.md`.
 
 **Order below is the revised one (A29).** Milestones keep their original numbers, so `M13`
 still means daily notes; only the sequence changed.
@@ -6621,6 +6678,7 @@ to replace a product comparison with a description. Do not reverse these without
 | A49 | Signing and notarizing the desktop app | *"I don't need it now on stores, people can install my packages"* | Not now. Desktop packages (DMG, .deb, AppImage, MSI) ship unsigned and unnotarized, the macOS bundle ad-hoc signed only; no Apple Developer ID, Authenticode or store distribution. macOS asks the user to approve the app the first time (§7.6.1). Reversible: signing can be added to the bundle step later without changing the app. Asked again after the keychain double prompt: *"add the always allow and if needed I will do that Apple developer ID"* — install notes tell users to choose Always Allow; Developer ID is the user's later call. |
 | A48 | Several servers in the desktop app; signing out of one | *"I still want to be able to "log out" from a server and be able to connect to another server from that local app if I have multiple servers"*; then, asked what happens to downloaded notes on sign-out: *"Ask each time"*, and where it lives: *"A Servers page (Recommended)"* | §7.6.11. `desktop.toml` lists servers; each vault syncs and forwards only with its own server's token. A Servers page lists them with **Sign out** and **Connect another server**. Signing out asks whether to remove that server's notes from this computer or keep them (offline, resumed on signing in again as the same account). **Superseded in part by A50:** the Servers page and the keep choice are gone. |
 | A50 | Disconnecting a server from the desktop app | *"It should be possible to disconnect a server in which case there is a prompt that warns you, then it: checks if all notes were correctly synced to the server and if so it removes the connection and all local notes. If for some reason notes were not synced with the server, it produces another warning telling the user that there are local changes not synced and they either type "yes" in modal to delete or cancel and sync first."* Also: *"Local vaults stay as they are"*, and the start page should let you work with several servers *"and make it also pretty"* | §7.6.11. Replaces A48's sign-out choice: disconnecting always removes the server's vaults and notes from this computer, after a last pass confirms nothing is lost, or after the user types "yes" when something would be. The vault picker becomes where servers are managed (Disconnect per server, Connect a server); the separate Servers page is gone. Kept copies made under A48 still work and can be disconnected. |
+| A51 | A development desktop app beside the everyday one | Asked about dev and prod: *"maybe we can have memberberry dev and memberberry prod apps installed ? Or to have 2 servers - dev and prod configured in a single app"*; told that one app already connects to several servers but always runs its own bundled UI, and offered a separate Dev app: *"Yes, add Dev app"* | §7.6.12. **Memberberry Dev** is built from the same code with its own bundle identifier, and therefore its own data directory, keychain service, notes home (`~/Memberberry Dev/`), window title and device name. `make desktop-install-dev` / `make desktop-install` replace and relaunch either in `/Applications`. |
 | A47 | OIDC: link by verified email, setup form for the first admin, passwords optional, groups as roles | Asked about linking, the first administrator, password sign-in and provider groups: *"Link by verified email"*, *"Setup form as today"*, *"Both, admin can turn off"*, *"Yes, map groups to roles"* | §6.8.2. Accounts gain an optional email for the link; an administrator is never created by a provider sign-in; `password_login` hides the password form; `access.toml` accepts `group:<name>` (M20b). |
 | A46 | Server vaults work online in the app; notes are downloaded or released one by one | *"When I log into my server - I don't want to have to download my vault, I want to be able to select it - but also have the option to download it - and see it and use it like I have now in the browser. Then I should be able to work on items online like in the browser, ability to download a note on right click - or release a note with Online only"*; then, asked about opened notes: *"No, stays online only"*, and about offline: *"All notes, others greyed"* | Supersedes A45's Download-a-vault flow (§7.6.10). Every vault the device's user can read appears in the app once connected and works online as in the browser. Right-click offers **Make available offline** (note, folder, or the whole vault) and **Online only**. Opening a note never keeps it. Offline, downloaded notes work and the rest are listed greyed. |
 | A45 | Whole-vault sync before OIDC; the user picks vaults; everything syncs both ways | Shown the connected page's *"Syncing its vaults comes next"*: *"lets go"*; then, asked which vaults: *"I pick each"*, and how much the first version covers: *"Everything, both ways"* | Slice 2b (§7.6.9) comes before M20. The connected page lists the server's vaults, each with **Download**; a downloaded vault is a full-vault replica (§7.6.3's vault-root pin). Edits, creates, renames and deletes travel in both directions from the first version, so nothing done in the app silently stays local. On-demand residency and release (§7.6.5) follow later. |

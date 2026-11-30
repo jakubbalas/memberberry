@@ -266,3 +266,64 @@ test("numbered groups adopt destination numbering and source survivors restart c
   await page.screenshot({ path: info.outputPath("numbered-group.png") });
   await page.reload(); await expect(lists.last()).toHaveAttribute("start", "7"); await expect.poll(disk).toBe(expected);
 });
+
+for (const { label, caret, target } of [
+  { label: "just left of a line's first glyph", caret: "end", target: "start" },
+  { label: "blank space after a short line", caret: "start", target: "after" },
+] as const) {
+  test(`Shift-click in ${label} extends native text selection`, async ({ page }, info) => {
+    await signIn(page);
+    const path = `Shift extend ${info.project.name} ${randomUUID()}.md`;
+    const initial = "# Title\n\nAlpha beta gamma\n\nShort\n";
+    expect((await page.request.post("/api/v1/vaults/personal/notes", { data: { path, content: initial } })).ok()).toBe(true);
+    await page.goto(`/v/personal/${encodeURIComponent(path)}`);
+    const editor = page.locator(EDITOR);
+    const line = editor.getByText(caret === "end" ? "Alpha beta gamma" : "Short", { exact: true });
+    await line.click();
+    await page.keyboard.press(caret === "end" ? "End" : "Home");
+    await editor.evaluate((element, atEnd) => {
+      const model = (element as HTMLElement & { editor?: { commands: { setTextSelection(pos: number): boolean }; state: { selection: { $head: { start(): number; end(): number } } } } }).editor;
+      const $head = model?.state.selection.$head; if (model && $head) model.commands.setTextSelection(atEnd ? $head.end() : $head.start());
+    }, caret === "end");
+    const glyphs = await editor.getByText(target === "start" ? "Alpha beta gamma" : "Short", { exact: true }).evaluate(element => {
+      const range = element.ownerDocument.createRange(); range.selectNodeContents(element);
+      const rect = range.getBoundingClientRect(); return { left: rect.left, right: rect.right, middle: (rect.top + rect.bottom) / 2 };
+    });
+    await page.keyboard.down("Shift");
+    await page.mouse.click(target === "start" ? glyphs.left - 3 : glyphs.right + 120, glyphs.middle);
+    await page.keyboard.up("Shift");
+    const expected = target === "start" ? "Alpha beta gamma" : "Short";
+    await expect.poll(() => page.evaluate(() => document.getSelection()?.toString())).toBe(expected);
+    await expect(page.locator(".block-selection-highlight")).toHaveCount(0);
+  });
+}
+
+test("wheel-scrolling during a blank-space drag extends the rows instead of moving the box", async ({ page }, info) => {
+  test.skip(info.project.name === "mobile", "marquee selection is a fine-pointer gesture");
+  await signIn(page);
+  const path = `Scroll marquee ${info.project.name} ${randomUUID()}.md`;
+  const rows = Array.from({ length: 60 }, (_, i) => `Row ${i + 1}`);
+  expect((await page.request.post("/api/v1/vaults/personal/notes", { data: { path, content: `# Title\n\n${rows.join("\n\n")}\n` } })).ok()).toBe(true);
+  await page.goto(`/v/personal/${encodeURIComponent(path)}`);
+  const editor = page.locator(EDITOR);
+  await expect(editor.getByText("Row 60", { exact: true })).toBeAttached();
+  await editor.getByText("Row 1", { exact: true }).click();
+  await expect(page.getByRole("button", { name: "Move paragraph", exact: true, includeHidden: true })).toBeEnabled();
+  const first = await editor.getByText("Row 2", { exact: true }).boundingBox();
+  if (!first) throw new Error("missing row");
+  const x = first.x + first.width - 15; const y = first.y + first.height / 2;
+  await page.mouse.move(x, y); await page.mouse.down();
+  await page.mouse.move(x, y + 40, { steps: 4 });
+  await expect(page.locator(".block-selection-marquee")).toHaveCount(1);
+  const status = page.locator(".block-selection-status");
+  const count = async () => Number((await status.textContent())?.match(/^(\d+) blocks?/)?.[1] ?? 0);
+  await expect.poll(count).toBeGreaterThan(0);
+  const before = await count();
+  const topBefore = (await page.locator(".block-selection-marquee").boundingBox())?.y ?? 0;
+  await page.mouse.wheel(0, 400);
+  // why: the start row scrolled up, so the box must grow upwards and cover more rows.
+  await expect.poll(count).toBeGreaterThan(before + 3);
+  await expect.poll(async () => (await page.locator(".block-selection-marquee").boundingBox())?.y ?? 0).toBeLessThan(topBefore - 100);
+  await page.mouse.up();
+  await expect(editor.getByText("Row 2", { exact: true })).toBeAttached();
+});
