@@ -230,6 +230,8 @@ export function mountBlockSelection(options: Options): BlockSelection {
   const cancel = (): void => { if (marquee) clear(); };
   const keydown = (event: KeyboardEvent): void => {
     if (event.defaultPrevented || options.dragging() || event.isComposing || editor.view.composing) return;
+    // why: form controls inside a NodeView (caption inputs, language pickers) own their own keys.
+    if (event.target instanceof window.Element && event.target.closest("input, select, textarea")) return;
     if (event.ctrlKey || event.metaKey) {
       // why: the browser dispatches copy/cut after keydown. Keep our separate range
       // alive until that event can write it; its native caret is deliberately collapsed.

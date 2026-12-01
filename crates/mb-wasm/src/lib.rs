@@ -529,6 +529,56 @@ pub fn facts_of(markdown: &str) -> Facts {
     }
 }
 
+/// Parsed code-fence info string (`mb_core::code_info::CodeInfo`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct CodeInfo {
+    pub language: String,
+    pub caption: Option<String>,
+    pub extra: String,
+}
+
+/// Parses a fenced code block's info string via `mb-core`.
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen(js_name = "parseCodeInfo")]
+pub fn parse_code_info(raw: Option<String>) -> Result<JsValue, JsValue> {
+    parse_code_info_inner(raw.as_deref())
+        .serialize(&js_serializer())
+        .map_err(js_err)
+}
+
+/// Native code-info parsing implementation for boundary tests.
+#[must_use]
+pub fn parse_code_info_inner(raw: Option<&str>) -> CodeInfo {
+    let parsed = mb_core::code_info::parse(raw);
+    CodeInfo {
+        language: parsed.language,
+        caption: parsed.caption,
+        extra: parsed.extra,
+    }
+}
+
+/// Formats structured code-block metadata back into a CommonMark info string via `mb-core`.
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen(js_name = "formatCodeInfo")]
+#[must_use]
+pub fn format_code_info(language: &str, caption: Option<String>, extra: &str) -> Option<String> {
+    format_code_info_inner(language, caption.as_deref(), extra)
+}
+
+/// Native code-info formatting implementation for boundary tests.
+#[must_use]
+pub fn format_code_info_inner(
+    language: &str,
+    caption: Option<&str>,
+    extra: &str,
+) -> Option<String> {
+    mb_core::code_info::format(&mb_core::code_info::CodeInfo {
+        language: language.to_string(),
+        caption: caption.map(str::to_string),
+        extra: extra.to_string(),
+    })
+}
+
 /// The ProseMirror schema contract (`SPEC.md` §5.6), as JSON.
 ///
 /// M3 generates the Tiptap schema from this rather than hand-writing one, which is what

@@ -122,7 +122,12 @@ fn walk_blocks(blocks: &[Block], out: &mut Extracted) {
                 walk_inlines(&c.title, out);
                 walk_blocks(&c.content, out);
             }
-            BlockKind::CodeBlock { code, .. } => out.word_count += count_words(code),
+            BlockKind::CodeBlock { lang, code } => {
+                out.word_count += count_words(code);
+                if let Some(caption) = crate::code_info::parse(lang.as_deref()).caption {
+                    out.word_count += count_words(&caption);
+                }
+            }
             BlockKind::Table(t) => {
                 for cell in t.head.iter().chain(t.rows.iter().flatten()) {
                     walk_inlines(cell, out);
@@ -158,7 +163,14 @@ fn attribute(out: &mut Extracted, first_link: usize, block: &Block) {
 fn block_text(block: &Block) -> String {
     match &block.kind {
         BlockKind::Paragraph(content) | BlockKind::Heading { content, .. } => plain_text(content),
-        BlockKind::CodeBlock { code, .. } | BlockKind::MathBlock(code) => code.clone(),
+        BlockKind::CodeBlock { lang, code } => {
+            match crate::code_info::parse(lang.as_deref()).caption {
+                Some(caption) if code.is_empty() => caption,
+                Some(caption) => format!("{code}\n{caption}"),
+                None => code.clone(),
+            }
+        }
+        BlockKind::MathBlock(code) => code.clone(),
         BlockKind::Blockquote(inner) => joined(inner.iter().map(block_text)),
         BlockKind::Callout(c) => {
             joined(std::iter::once(plain_text(&c.title)).chain(c.content.iter().map(block_text)))

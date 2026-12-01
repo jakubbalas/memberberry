@@ -347,11 +347,25 @@ Every block type maps 1:1 to canonical Markdown.
 | `ordered_list` > `list_item` | `1. ` (lazy numbering — always `1.`, renderer counts) |
 | `task_item` | `- [ ] ` / `- [x] ` plus optional metadata (§10) |
 | `blockquote` | `> ` |
-| `code_block` | fenced, ` ```lang ` |
+| `code_block` | fenced, ` ```lang ` (optional `caption="…"` in the info string) |
 | `divider` | `***` |
 | `table` > `table_row` > `table_cell` | GFM pipe table |
 | `callout` > `callout_title` | `> [!note] Title` / `> [!warning]-` (collapsed) / `> [!conflict]` (§3.5) — Obsidian syntax |
 | `math_block` | `$$ … $$` |
+
+**Code blocks (2026-12-01).** Non-Mermaid `code_block` nodes render in a rounded sunken card
+with syntax-highlight inline decorations (from design tokens, never mutating the document) and a
+top-right toolbar pill holding a language selector, **Copy** (copies exact code text to the
+clipboard in editable and read-only views), local **Wrap** toggle, and **Caption** control.
+Typing `` ``` `` or `` ```lang `` followed by Space or Enter converts the paragraph into an empty
+`code_block` without leaving literal backticks behind; typing a closing `` ``` `` line and pressing
+Enter exits into a paragraph below (except inside `markdown`/`md` blocks), and Backspace on an
+empty code block returns it to a paragraph. Captions display directly below the code card and
+persist in the CommonMark fence info string as `` ```lang caption="…" `` (parsed and formatted via
+the shared `mb_core::code_info` Rust/WASM codec, preserving any foreign info-string tokens and
+requiring no schema revision bump). Server/CLI HTML rendering emits `<figure class="mb-code-block">`
+with `<figcaption class="mb-code-caption">` when a caption is present, and standalone HTML export
+and printing strip the editing toolbar while retaining static captions.
 
 **Visual tables (2026-09-22).** The editor's Table button and slash command insert two
 columns with a header and two body rows, placing the caret in the header. Selecting a cell
@@ -3168,7 +3182,9 @@ exactly the devices nobody tried.
   Tab nests a bullet below its preceding sibling, and
   Shift-Tab outdents it. Other focusable controls retain their ordinary Tab behavior.
 - Typing paired single backticks in ordinary text creates the inline `code` mark;
-  unmatched and escaped backticks remain text. Fenced code remains a block.
+  unmatched and escaped backticks remain text. Typing `` ``` `` or `` ```lang `` followed by
+  Space or Enter starts a fenced `code_block` without leaving literal backticks inside it;
+  a closing `` ``` `` line followed by Enter exits to a paragraph below.
 - Fully remappable hotkeys, with the defaults documented in §8.4.
 - Every action reachable by keyboard. No mouse-only feature ships.
 
