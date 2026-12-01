@@ -13,8 +13,8 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use mb_server::desktop::{
-    Browser, DesktopHost, DesktopIdentity, DesktopPaths, DesktopServer, LinkTarget, SecretStore,
-    link_target,
+    Browser, DesktopEdition, DesktopHost, DesktopIdentity, DesktopPaths, DesktopServer, LinkTarget,
+    SecretStore, link_target,
 };
 use tauri::webview::NewWindowResponse;
 use tauri::{Manager, RunEvent, WebviewUrl, WebviewWindowBuilder};
@@ -25,13 +25,16 @@ struct Running(Mutex<Option<DesktopServer>>);
 fn main() {
     let app = tauri::Builder::default()
         .setup(|app| {
-            let paths = desktop_paths(app.handle())?;
+            // why: the everyday and development apps install side by side (A51); the
+            // bundle identifier says which one this is, and with it where its state lives.
+            let edition = DesktopEdition::from_identifier(&app.config().identifier)?;
+            let paths = desktop_paths(app.handle(), edition)?;
             let identity = DesktopIdentity {
                 display_name: display_name(),
-                device_name: device_name(),
+                device_name: edition.device_name(&computer_name()),
             };
             let host = DesktopHost {
-                secrets: Arc::new(Keychain),
+                secrets: Arc::new(Keychain(edition.keychain_service())),
                 browser: Arc::new(SystemBrowser),
             };
             let server = DesktopServer::start(&paths, &identity, host)?;
@@ -41,7 +44,7 @@ fn main() {
             app.manage(Running(Mutex::new(Some(server))));
             let handle = app.handle().clone();
             WebviewWindowBuilder::new(app, "main", WebviewUrl::External(launch))
-                .title("Memberberry")
+                .title(edition.product_name())
                 .inner_size(1280.0, 800.0)
                 .min_inner_size(400.0, 500.0)
                 // why: a link in a note must not take the app's only window to another site,
@@ -99,7 +102,10 @@ fn main() {
 /// The platform's directories, unless `MEMBERBERRY_DESKTOP_DATA` / `MEMBERBERRY_NOTES_HOME`
 /// point elsewhere — so a developer or a test can run the app without touching their own
 /// notes.
-fn desktop_paths(app: &tauri::AppHandle) -> Result<DesktopPaths, tauri::Error> {
+fn desktop_paths(
+    app: &tauri::AppHandle,
+    edition: DesktopEdition,
+) -> Result<DesktopPaths, tauri::Error> {
     let path = app.path();
     let app_data = match std::env::var_os("MEMBERBERRY_DESKTOP_DATA") {
         Some(dir) => PathBuf::from(dir),
@@ -107,7 +113,7 @@ fn desktop_paths(app: &tauri::AppHandle) -> Result<DesktopPaths, tauri::Error> {
     };
     let notes_home = match std::env::var_os("MEMBERBERRY_NOTES_HOME") {
         Some(dir) => PathBuf::from(dir),
-        None => path.home_dir()?.join("Memberberry"),
+        None => path.home_dir()?.join(edition.notes_folder()),
     };
     Ok(DesktopPaths {
         app_data,
@@ -125,16 +131,14 @@ fn web_root(resources: Option<PathBuf>) -> PathBuf {
     }
 }
 
-/// Device tokens in the OS keychain, one entry per server origin.
+/// Device tokens in the OS keychain, one entry per server origin, filed under the
+/// edition's service name.
 #[derive(Debug)]
-struct Keychain;
-
-/// The keychain service name entries are filed under.
-const KEYCHAIN_SERVICE: &str = "app.memberberry.desktop";
+struct Keychain(&'static str);
 
 impl SecretStore for Keychain {
     fn get(&self, account: &str) -> Result<Option<String>, String> {
-        let entry = keyring::Entry::new(KEYCHAIN_SERVICE, account).map_err(|e| e.to_string())?;
+        let entry = keyring::Entry::new(self.0, account).map_err(|e| e.to_string())?;
         match entry.get_password() {
             Ok(secret) => Ok(Some(secret)),
             Err(keyring::Error::NoEntry) => Ok(None),
@@ -143,13 +147,13 @@ impl SecretStore for Keychain {
     }
 
     fn set(&self, account: &str, secret: &str) -> Result<(), String> {
-        keyring::Entry::new(KEYCHAIN_SERVICE, account)
+        keyring::Entry::new(self.0, account)
             .and_then(|entry| entry.set_password(secret))
             .map_err(|e| e.to_string())
     }
 
     fn delete(&self, account: &str) -> Result<(), String> {
-        let entry = keyring::Entry::new(KEYCHAIN_SERVICE, account).map_err(|e| e.to_string())?;
+        let entry = keyring::Entry::new(self.0, account).map_err(|e| e.to_string())?;
         match entry.delete_credential() {
             Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
             Err(error) => Err(error.to_string()),
@@ -157,8 +161,8 @@ impl SecretStore for Keychain {
     }
 }
 
-/// What this device is called on a server's approval page: "Memberberry on <computer>".
-fn device_name() -> String {
+/// The computer's name as the user set it; empty when the OS will not say.
+fn computer_name() -> String {
     #[cfg(target_os = "macos")]
     let computer = std::process::Command::new("scutil")
         .args(["--get", "ComputerName"])
@@ -169,15 +173,7 @@ fn device_name() -> String {
     let computer = std::env::var("COMPUTERNAME")
         .or_else(|_| std::env::var("HOSTNAME"))
         .ok();
-    let computer = computer
-        .map(|name| name.trim().to_string())
-        .filter(|name| !name.is_empty() && !name.chars().any(char::is_control))
-        .unwrap_or_else(|| "this computer".to_string());
-    // The server accepts 1–64 characters (§6.8.1).
-    format!("Memberberry on {computer}")
-        .chars()
-        .take(64)
-        .collect()
+    computer.unwrap_or_default()
 }
 
 /// The local user's display name: the account name the OS knows them by.

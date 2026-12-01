@@ -16,7 +16,7 @@ pub mod recovered;
 pub mod upstream;
 pub mod wire;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use thiserror::Error;
@@ -68,7 +68,7 @@ pub struct PassReport {
     /// Notes written or changed upstream.
     pub uploaded: usize,
     /// Notes held back for the user, by path.
-    pub held: Vec<(String, Held)>,
+    pub held: Vec<HeldNote>,
     /// Notes that failed this pass and will be retried, with why.
     pub failed: Vec<(String, String)>,
     /// Notes made online-only this pass: their local copy is gone, upstream's untouched.
@@ -81,6 +81,78 @@ pub struct PassReport {
     pub media_uploaded: usize,
     /// Notes that left the readable set with changes made here, kept as recovered notes.
     pub recovered: usize,
+}
+
+/// A note a pass held back for the user rather than synced (§7.6.9).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HeldNote {
+    /// Its path on this device.
+    pub path: String,
+    /// Why it is held.
+    pub why: Held,
+    /// What upstream said when it refused the note, if it said anything readable.
+    pub refusal: Option<String>,
+}
+
+/// The notes created here that upstream refused: they exist only on this device, so the app
+/// lists them and answers for them itself, as it does recovered notes (§7.6.7).
+#[must_use]
+pub fn refused_notes(root: &Path) -> BTreeSet<String> {
+    load_record(root)
+        .into_iter()
+        .filter(|entry| entry.held == Some(Held::Refused))
+        .map(|entry| entry.path)
+        .collect()
+}
+
+/// Lifts the hold on `path` so the next pass tries it again (§7.6.9). The caller runs that
+/// pass; this only changes the record, and must run where no pass can (the sync lock).
+///
+/// A note created here that upstream refused loses its record entry, so the next pass sees
+/// a note only this device has and uploads it. A view-only edit keeps its entry but is marked
+/// changed here, so the next pass sends it if upstream now lets this device edit, and holds
+/// it again if not.
+///
+/// why: clearing only the `held` flag would be wrong both ways. A refused note would then
+/// look like one that left the readable set, and become a recovered note; a view-only note
+/// would look in step with upstream, and its edit would never be sent.
+///
+/// Returns `false`, changing nothing, when `path` is not held.
+///
+/// # Errors
+///
+/// Fails if the replica's folder or record cannot be read or written.
+pub fn retry_held(
+    state: &AppState,
+    config: &ReplicaConfig,
+    path: &str,
+) -> Result<bool, ReplicaError> {
+    let root = state
+        .replica_root(&config.local)
+        .map_err(ReplicaError::Local)?;
+    let mut record = load_record(&root);
+    let Some(at) = record
+        .iter()
+        .position(|entry| entry.path == path && entry.held.is_some())
+    else {
+        return Ok(false);
+    };
+    match record.get(at).and_then(|entry| entry.held) {
+        Some(Held::Refused) => {
+            record.remove(at);
+        }
+        // A note held as gone by an older pass is recovered on the next pass regardless; a
+        // retry has nothing to change.
+        Some(Held::GoneUpstream) | None => return Ok(false),
+        Some(Held::ViewOnly) => {
+            if let Some(entry) = record.get_mut(at) {
+                entry.held = None;
+                entry.local_version.clear();
+            }
+        }
+    }
+    save_record(&root, record)?;
+    Ok(true)
 }
 
 /// The sync record of §7.6.9, in `<replica>/.memberberry/replica/record.json`.
@@ -164,8 +236,13 @@ pub fn has_local(state: &AppState, local: &str) -> bool {
 
 /// One note's outcome within a pass.
 enum Outcome {
-    Done { downloaded: bool, uploaded: bool },
+    Done {
+        downloaded: bool,
+        uploaded: bool,
+    },
     Held(Held),
+    /// Upstream refused a note created here, saying this if anything.
+    Refused(Option<String>),
 }
 
 /// Runs one sync pass of `config` against `upstream` (§7.6.9).
@@ -261,6 +338,7 @@ pub async fn pass(
     let mut socket: Option<Socket> = None;
     let mut unsettled: BTreeSet<String> = BTreeSet::new();
     let mut held: Vec<(String, Held)> = Vec::new();
+    let mut refusals: BTreeMap<String, String> = BTreeMap::new();
     let mut gone: BTreeSet<String> = BTreeSet::new();
     let mut known_media = load_known_media(&root);
     for action in &actions {
@@ -301,6 +379,12 @@ pub async fn pass(
                 }
             }
             Ok(Outcome::Held(why)) => held.push((path, why)),
+            Ok(Outcome::Refused(said)) => {
+                if let Some(said) = said {
+                    refusals.insert(path.clone(), said);
+                }
+                held.push((path, Held::Refused));
+            }
             Err(ReplicaError::Unauthorized) => {
                 if let Some(socket) = socket {
                     socket.close().await;
@@ -384,6 +468,7 @@ pub async fn pass(
                 upstream_version: up.version.clone(),
                 local_version: local.version.clone(),
                 held: None,
+                refusal: None,
             }),
             (up, Some(why)) => entries.push(RecordEntry {
                 path: local.path.clone(),
@@ -400,10 +485,32 @@ pub async fn pass(
                 ),
                 local_version: local.version.clone(),
                 held: Some(why),
+                // why: a note held again by a later pass keeps what upstream said the
+                // first time; the hold is the same one until the user retries it.
+                refusal: (why == Held::Refused)
+                    .then(|| {
+                        refusals.get(&local.path).cloned().or_else(|| {
+                            record
+                                .iter()
+                                .find(|r| r.path == local.path)
+                                .and_then(|r| r.refusal.clone())
+                        })
+                    })
+                    .flatten(),
             }),
             (None, None) => {}
         }
     }
+    report.held = entries
+        .iter()
+        .filter_map(|entry| {
+            entry.held.map(|why| HeldNote {
+                path: entry.path.clone(),
+                why,
+                refusal: entry.refusal.clone(),
+            })
+        })
+        .collect();
     save_record(&root, entries)?;
     // A note this pass put on disk and upstream — an upload, a kept-both copy — stays
     // available offline; a release that could not complete is not quietly undone.
@@ -429,7 +536,6 @@ pub async fn pass(
             .replica_scrub(&config.local)
             .map_err(ReplicaError::Local)?;
     }
-    report.held = held;
     Ok(report)
 }
 
@@ -623,8 +729,10 @@ async fn release(
         )
         .await;
         socket.leave(&config.upstream, &local.path).await?;
-        if let Outcome::Held(why) = outcome? {
-            return Ok(Some(why));
+        match outcome? {
+            Outcome::Held(why) => return Ok(Some(why)),
+            Outcome::Refused(_) => return Ok(Some(Held::Refused)),
+            Outcome::Done { .. } => {}
         }
     }
     state
@@ -757,7 +865,7 @@ async fn run(
                 .map_err(ReplicaError::Local)?;
             match upstream.create(remote, path, &local_state).await? {
                 Created::Yes => done(false, true),
-                Created::Refused => Ok(Outcome::Held(Held::Refused)),
+                Created::Refused(said) => Ok(Outcome::Refused(said)),
             }
         }
         Action::Exchange {

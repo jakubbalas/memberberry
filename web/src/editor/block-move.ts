@@ -32,8 +32,12 @@ export type BlockEditAction = "delete" | "indent" | "outdent";
 export interface BlockMover {
   /** Delete or change list nesting in one isolated, readiness-checked undo step. */
   edit(token: BlockMoveToken, action: BlockEditAction): boolean;
-  /** Capture an individual list item/explicit line, or a complete non-list root. */
-  capture(pos: number): BlockMoveToken | undefined;
+  /**
+   * Capture an individual list item/explicit line, or a complete non-list root. With
+   * `display`, a capture is also made while the only refusal is this editor's own unsent
+   * updates — for showing the handles, never for writing: `isCurrent` still refuses it.
+   */
+  capture(pos: number, display?: boolean): BlockMoveToken | undefined;
   /** Capture a contiguous range in one movement scope; the protected title is excluded. */
   captureRange(anchor: number, head: number): BlockMoveToken | undefined;
   /** Recapture the moved range after a successful drop, if its document is still current. */
@@ -42,6 +46,8 @@ export interface BlockMover {
   targets(token: BlockMoveToken): readonly BlockMoveTarget[];
   /** Recheck lifetime, exact doc/generation and current single-editor/runtime readiness. */
   isCurrent(token: BlockMoveToken): boolean;
+  /** Exact doc/generation and readiness except this editor's own unsent updates; never permits writes. */
+  isVisible(token: BlockMoveToken): boolean;
   /** Exact moved snapshot waiting only for its own pending updates; never permits writes. */
   isPending(token: BlockMoveToken): boolean;
   /** Test a pre-delete boundary without writing; indices source/source+1 are no-ops. */
@@ -93,8 +99,11 @@ export function createBlockMover(options: BlockMoveOptions): BlockMover {
     !destroyed && !editor.isDestroyed && editor.isEditable && editor.view.editable && !editor.view.composing
     && (options.canInteract?.() ?? true);
   const allowed = (): boolean => usable() && gate.refusal() === undefined;
-  const capture = (pos: number): BlockMoveToken | undefined => {
-    if (!allowed()) return undefined;
+  // why: every keystroke is briefly an unsent update; hiding the handles for it made them
+  // flicker while typing. Writes still pass through `allowed` at invocation (SPEC §8.4).
+  const displayable = (): boolean => { if (!usable()) return false; const refusal = gate.refusal(); return refusal === undefined || refusal === "pending"; };
+  const capture = (pos: number, display = false): BlockMoveToken | undefined => {
+    if (!(display ? displayable() : allowed())) return undefined;
     const doc = editor.state.doc;
     if (!Number.isInteger(pos) || pos < 0 || pos > doc.content.size) return undefined;
     const resolved = doc.resolve(pos);
@@ -128,6 +137,10 @@ export function createBlockMover(options: BlockMoveOptions): BlockMover {
   const isCurrent = (token: BlockMoveToken): boolean => {
     const saved = captures.get(token);
     return allowed() && saved !== undefined && saved.doc === editor.state.doc && saved.generation === generation;
+  };
+  const isVisible = (token: BlockMoveToken): boolean => {
+    const saved = captures.get(token);
+    return displayable() && saved !== undefined && saved.doc === editor.state.doc && saved.generation === generation;
   };
   const isPending = (token: BlockMoveToken): boolean => {
     const saved = captures.get(token);
@@ -293,5 +306,5 @@ export function createBlockMover(options: BlockMoveOptions): BlockMover {
     saved.doc.forEach((node, start) => units.push({ start, end: start + node.nodeSize, inline: false }));
     return units;
   };
-  return { capture, captureRange, moved, move, drop, edit, isCurrent, isPending, canDrop, targets, subscribe, destroy };
+  return { capture, captureRange, moved, move, drop, edit, isCurrent, isVisible, isPending, canDrop, targets, subscribe, destroy };
 }

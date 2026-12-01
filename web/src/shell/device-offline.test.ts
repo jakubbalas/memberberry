@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { actionFor, covers, notePathFrom, noteCommand, offlineNotice, openable, recoveredAt, recoveredNotice, suggestedName, readOfflineState, vaultAction, type OfflineSnapshot } from "./device-offline.js";
+import { actionFor, covers, heldAt, heldNotice, notePathFrom, outOfSync, outOfSyncUnder, noteCommand, offlineNotice, openable, recoveredAt, recoveredNotice, suggestedName, readOfflineState, vaultAction, type OfflineSnapshot } from "./device-offline.js";
 
 function snapshot(overrides: Partial<OfflineSnapshot> = {}): OfflineSnapshot {
   return {
@@ -155,5 +155,43 @@ describe("recovered notes (SPEC §7.6.7)", () => {
     expect(notePathFrom(" Ideas/Plan ")).toBe("Ideas/Plan.md");
     expect(notePathFrom("/Plan.md/")).toBe("Plan.md");
     expect(notePathFrom("   ")).toBeUndefined();
+  });
+});
+
+describe("notes out of sync (SPEC §7.6.10)", () => {
+  const held = { path: "Projects/work.md", reason: "the server would not accept it" };
+  const recovered = { path: "Recovered/Plan (offline edits).md", original: "Plan.md", createAgainRefused: false };
+
+  it("finds the held note at a path, and nothing at another", () => {
+    expect([heldAt(snapshot({ held: [held] }), held.path), heldAt(snapshot({ held: [held] }), "Plan.md")]).toEqual([held, undefined]);
+  });
+
+  it("says why a held note is out of sync, in the app's words", () => {
+    expect(outOfSync(snapshot({ held: [held] }), held.path)).toBe("Not synced: the server would not accept it");
+  });
+
+  it("counts a recovered note as out of sync", () => {
+    expect(outOfSync(snapshot({ recovered: [recovered] }), recovered.path)).toMatch(/^Not synced: kept from your offline edits/);
+  });
+
+  it("says nothing about a note in step with the server, or outside the desktop app", () => {
+    expect([outOfSync(snapshot({ held: [held] }), "Plan.md"), outOfSync(undefined, held.path)]).toEqual([undefined, undefined]);
+  });
+
+  it("counts the out-of-sync notes anywhere under a folder, each once", () => {
+    const deeper = { ...held, path: "Projects/Old/x.md" };
+    expect(outOfSyncUnder(snapshot({ held: [held, deeper, held] }), "Projects")).toBe(2);
+  });
+
+  it("does not count a note in a folder whose name only starts the same", () => {
+    expect(outOfSyncUnder(snapshot({ held: [{ ...held, path: "Projects2/a.md" }] }), "Projects")).toBe(0);
+  });
+
+  it("tells the workspace how many notes are held, and nothing when none are", () => {
+    expect([heldNotice(snapshot()), heldNotice(snapshot({ held: [held] })), heldNotice(snapshot({ held: [held, { ...held, path: "b.md" }] }))]).toEqual([
+      undefined,
+      "1 note isn't synced. It is marked in the list; open its menu to try again.",
+      "2 notes aren't synced. They are marked in the list; open one's menu to try again.",
+    ]);
   });
 });

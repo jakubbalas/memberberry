@@ -24,6 +24,7 @@
 )]
 
 pub mod canonical;
+pub mod code_info;
 pub mod conflict;
 pub mod daily;
 pub mod emoji;

@@ -54,6 +54,10 @@ watch: ## Watch files and re-run the fast tests
 prod: prod-build ## Build and run the complete production app
 	@target/release/memberberry serve
 
+.PHONY: dev-authentik-reset
+dev-authentik-reset: ## Drop the development authentik's data; `make dev` recreates it from the blueprint
+	podman compose -f dev/authentik/compose.yaml down --volumes
+
 .PHONY: desktop-dev
 desktop-dev: web-build ## Run the desktop app (SPEC §7.6) from this checkout
 	cd desktop && $(CARGO) run
@@ -64,6 +68,32 @@ desktop-dev: web-build ## Run the desktop app (SPEC §7.6) from this checkout
 # "Desktop packages" workflow builds all three (universal on macOS).
 desktop-build: web-build ## Build this OS's installable desktop packages (needs `cargo install tauri-cli`)
 	cd desktop && $(CARGO) tauri build
+
+.PHONY: desktop-build-dev
+# The side-by-side development app (SPEC §7.6.12, A51): its own name, data, keychain entries
+# and ~/Memberberry Dev/, so a build under test never touches the everyday app's notes.
+desktop-build-dev: web-build ## Build "Memberberry Dev", installable beside the everyday app
+	cd desktop && $(CARGO) tauri build --config tauri.dev.conf.json
+
+# why: quit through the app so its server stops and flushes pending note writes; replacing
+# the bundle under a running app would kill it mid-write.
+define install-mac-app
+	@test "$$(uname)" = Darwin || { echo "desktop-install: macOS only; use the package in desktop/target/release/bundle/"; exit 1; }
+	@test -d "desktop/target/release/bundle/macos/$(1).app" || { echo "Nothing built: run the matching desktop-build target first"; exit 1; }
+	@osascript -e 'if application id "$(2)" is running then tell application id "$(2)" to quit' 2>/dev/null || true
+	@for i in $$(seq 1 40); do pgrep -f "/Applications/$(1).app/Contents/MacOS/" >/dev/null || break; sleep 0.25; done
+	@! pgrep -f "/Applications/$(1).app/Contents/MacOS/" >/dev/null || { echo "$(1) is still running; quit it and retry"; exit 1; }
+	rm -rf "/Applications/$(1).app"
+	ditto "desktop/target/release/bundle/macos/$(1).app" "/Applications/$(1).app"
+	open "/Applications/$(1).app"
+endef
+
+.PHONY: desktop-install desktop-install-dev
+desktop-install: desktop-build ## macOS: build, then replace /Applications/Memberberry.app and relaunch it
+	$(call install-mac-app,Memberberry,app.memberberry.desktop)
+
+desktop-install-dev: desktop-build-dev ## macOS: build, then replace /Applications/Memberberry Dev.app and relaunch it
+	$(call install-mac-app,Memberberry Dev,app.memberberry.desktop.dev)
 
 .PHONY: desktop-test
 desktop-test: ## The desktop server's tests: E34, local user, remembered port

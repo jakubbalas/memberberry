@@ -55,6 +55,36 @@ The first start builds WebAssembly and installs frontend dependencies. `make dev
 the Rust server on `127.0.0.1:9010` and Vite with hot reload on `127.0.0.1:9011`;
 it restarts the backend as Rust sources change. Stop both with `Ctrl+C`.
 
+### Signing in through the development authentik
+
+With [podman](https://podman.io) installed, `make dev` also starts a development
+[authentik](https://goauthentik.io) identity provider on `localhost:9014`
+(`dev/authentik/`), in the background, and leaves it running when you stop `make dev`.
+The first start pulls about 1 GB of images and takes a minute or two before the provider
+answers; password sign-in works meanwhile. `make dev` adds an `[oidc]` table pointing at
+it to your development `server.toml`, only if that file has none.
+
+Open **http://localhost:9011** — `localhost`, not `127.0.0.1`, because the provider
+redirects back there — and choose **Sign in with authentik (dev)**. Every test user's
+password is `memberberry-dev`:
+
+| User | authentik groups | What it is for |
+|---|---|---|
+| `mbadmin` | `mb-admins`, `mb-users` | Future provider-group administrator |
+| `alice` | `mb-users`, `Field Team` | Member; a group name with a space |
+| `bob` | `mb-users` | Member |
+| `erin` | `mb-external` | External user |
+| `nora` | none | Refused by authentik before reaching Memberberry |
+
+A first provider sign-in creates an account with no vault access; grant it in the vault's
+`access.toml`, by user name or as `group:mb-users`. To link an existing password account
+instead, give it the test user's email first (`memberberry user set-email`). The authentik
+admin console is at http://localhost:9014/if/admin/ as `akadmin` / `memberberry-dev-admin`.
+authentik reapplies the blueprint periodically, which resets these users' passwords and
+groups; `make dev-authentik-reset` drops its data entirely.
+
+All of these secrets are fixed and public: the setup is for a development machine only.
+
 First-account setup requires a loopback-bound server accessed through localhost.
 Complete it locally before exposing the app through a reverse proxy. Container and
 remote operators can provision the account through the CLI; see
@@ -161,6 +191,12 @@ trusting them:
 
 Packages are built with `make desktop-build` (this system's only) or the manually dispatched
 **Desktop packages** workflow (all three).
+
+To test a UI change in the app without risking your everyday notes, install **Memberberry
+Dev** beside it: `make desktop-install-dev` builds it and installs it in `/Applications`.
+It keeps its own data, keychain entries and vaults (`~/Memberberry Dev/`), and can connect to
+the same servers as a separate device. `make desktop-install` rebuilds and replaces the
+everyday app the same way. Both quit the running copy first (SPEC §7.6.12).
 
 ## Development
 

@@ -701,10 +701,11 @@ interface PresenceHandle { destroy(): void; }
  * silence and "everything is fine" must not look the same, because the difference between
  * them is whether the work is anywhere but this device.
  *
- * Connected with nothing pending is the only state that says nothing at all. Connected *with*
- * something pending is the moment between a socket opening and the flush going out; it is
- * usually too short to read, and leaving it unlabelled would mean the count vanishing before
- * anything reported it.
+ * Connected says nothing in words, whatever is pending: the status dot says "online". Every
+ * keystroke is briefly one unsent change until the server acknowledges it, so labelling that
+ * moment flashed "Reconnected — sending 1 unsent change" on each key and made typing flicker.
+ * Offline is where the count matters — the work exists only on this device — and it is
+ * reported there.
  */
 /**
  * What the note says about its unresolved conflicts, or `undefined` for none (§3.5).
@@ -731,7 +732,7 @@ export function connectionMessage(state: ConnectionState): string | undefined {
       ? "Offline — you are editing alone"
       : `Offline — ${changes}, saved on this device`;
   }
-  return state.pending === 0 ? undefined : `Reconnected — sending ${changes}`;
+  return undefined;
 }
 
 /**
@@ -753,10 +754,16 @@ function mountPresence(panel: HTMLElement, awareness: Awareness | undefined, con
   status.className = "connection-status";
   status.setAttribute("role", "status");
   const unsubscribe = connection?.subscribe((state) => {
-    status.dataset["state"] = state.refreshRequired === true ? "refresh-required" : state.connected ? "online" : "offline";
-    const message = connectionMessage(state);
-    status.textContent = message ?? "";
-    status.hidden = message === undefined;
+    const next = state.refreshRequired === true ? "refresh-required" : state.connected ? "online" : "offline";
+    // why: write only on change — this fires on every keystroke's pending/flush round trip.
+    if (status.dataset["state"] !== next) status.dataset["state"] = next;
+    status.dataset["pending"] = String(state.pending);
+    const message = connectionMessage(state) ?? "";
+    if (status.textContent !== message) status.textContent = message;
+    const label = next === "online" ? "Connected" : message;
+    if (status.title !== label) status.title = label;
+    if (next !== "online") status.removeAttribute("aria-label");
+    else if (status.getAttribute("aria-label") !== "Connected") status.setAttribute("aria-label", "Connected");
   });
   if (connection !== undefined) header.append(status);
 

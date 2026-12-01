@@ -1,0 +1,68 @@
+# Development identity provider for `make dev` (SPEC §6.8.2, AGENTS.md §5.1 port 9014).
+#
+# DEVELOPMENT ONLY. Every secret below is fixed and public on purpose, so a fresh checkout
+# signs in without setup. Never reuse this file, these secrets or this blueprint for a server
+# anyone else can reach; production authentik is configured elsewhere with generated secrets.
+#
+# Started detached by `scripts/dev.py`; `make dev-authentik-reset` drops its volumes.
+# Admin console: http://localhost:9014/if/admin/ as `akadmin` / `memberberry-dev-admin`.
+
+name: memberberry-authentik
+
+x-authentik: &authentik
+  image: ghcr.io/goauthentik/server:2026.8.5
+  restart: unless-stopped
+  shm_size: 512mb
+  depends_on:
+    postgresql:
+      condition: service_healthy
+  environment:
+    AUTHENTIK_POSTGRESQL__HOST: postgresql
+    AUTHENTIK_POSTGRESQL__NAME: authentik
+    AUTHENTIK_POSTGRESQL__USER: authentik
+    AUTHENTIK_POSTGRESQL__PASSWORD: memberberry-dev-only-database
+    AUTHENTIK_SECRET_KEY: memberberry-dev-only-secret-key-not-for-any-real-deployment-0000
+    AUTHENTIK_BOOTSTRAP_PASSWORD: memberberry-dev-admin
+    AUTHENTIK_BOOTSTRAP_EMAIL: akadmin@memberberry.test
+    AUTHENTIK_ERROR_REPORTING__ENABLED: "false"
+    # why: C1 — a development tool started by this repo must not phone home either.
+    AUTHENTIK_DISABLE_UPDATE_CHECK: "true"
+    AUTHENTIK_DISABLE_STARTUP_ANALYTICS: "true"
+    AUTHENTIK_AVATARS: initials
+  volumes:
+    - data:/data
+    - ./blueprints:/blueprints/memberberry:ro
+
+services:
+  postgresql:
+    image: docker.io/library/postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: authentik
+      POSTGRES_USER: authentik
+      POSTGRES_PASSWORD: memberberry-dev-only-database
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -d authentik -U authentik"]
+      interval: 5s
+      retries: 20
+      start_period: 10s
+      timeout: 5s
+    volumes:
+      - database:/var/lib/postgresql/data
+
+  server:
+    <<: *authentik
+    command: server
+    ports:
+      # why: loopback only. The browser and the Memberberry server both reach it as
+      # localhost:9014, so the issuer authentik derives from the request's Host is the same
+      # string for both — the server requires an exact issuer match.
+      - "127.0.0.1:9014:9000"
+
+  worker:
+    <<: *authentik
+    command: worker
+
+volumes:
+  database:
+  data:

@@ -14,10 +14,12 @@ import init, {
   periodicPath as wasmPeriodicPath,
   extract as wasmExtract,
   expandTemplate as wasmExpandTemplate,
+  formatCodeInfo as wasmFormatCodeInfo,
   mergeWithConflicts as wasmMergeWithConflicts,
   markdownFromUpdate as wasmMarkdownFromUpdate,
   mergeSearchSegments as wasmMergeSearchSegments,
   noteTitle as wasmNoteTitle,
+  parseCodeInfo as wasmParseCodeInfo,
   querySearchSegments as wasmQuerySearchSegments,
   normalize as wasmNormalize,
   resolveConflict as wasmResolveConflict,
@@ -82,6 +84,19 @@ export interface EmojiEntry {
   readonly supportsSkinTone: boolean;
 }
 
+/** Parsed code-fence info string (`mb_core::code_info::CodeInfo`). */
+export interface CodeInfo {
+  readonly language: string;
+  readonly caption: string | null;
+  readonly extra: string;
+}
+
+/** Synchronous code-fence info codec backed by the loaded Rust WASM module. */
+export interface CodeInfoCodec {
+  parse(raw: string | null | undefined): CodeInfo;
+  format(info: CodeInfo): string | null;
+}
+
 /** Formats a daily-note path through the shared Rust contract. */
 export async function dailyPath(folder: string, format: string, date: string): Promise<string> {
   await load();
@@ -117,6 +132,7 @@ export interface CompactSearchResults {
 }
 
 let ready: Promise<void> | undefined;
+let wasmLoaded = false;
 
 /**
  * Loads the WebAssembly module, once.
@@ -130,9 +146,35 @@ let ready: Promise<void> | undefined;
  */
 export async function load(source?: BufferSource | WebAssembly.Module): Promise<void> {
   ready ??= (source === undefined ? init() : init({ module_or_path: source })).then(
-    () => undefined,
+    () => { wasmLoaded = true; },
   );
   return ready;
+}
+
+/** Synchronous codec for callers running after `load()` has resolved (e.g. ProseMirror views). */
+export function loadedCodeInfoCodec(): CodeInfoCodec {
+  return {
+    parse(raw) {
+      if (!wasmLoaded) {
+        const trimmed = typeof raw === "string" ? raw.trim() : "";
+        return { language: trimmed.split(/\s+/u, 1)[0] ?? "", caption: null, extra: "" };
+      }
+      return wasmParseCodeInfo(raw ?? null) as CodeInfo;
+    },
+    format(info) {
+      if (!wasmLoaded) {
+        const lang = info.language.trim();
+        return lang === "" ? null : lang;
+      }
+      return wasmFormatCodeInfo(info.language, info.caption, info.extra) ?? null;
+    },
+  };
+}
+
+/** Loads the shared Rust code-fence info codec. */
+export async function codeInfoCodec(): Promise<CodeInfoCodec> {
+  await load();
+  return loadedCodeInfoCodec();
 }
 
 /** Rewrites Markdown into its canonical form (SPEC §4.5). */

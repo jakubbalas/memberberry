@@ -51,6 +51,9 @@ pub struct RecordEntry {
     /// Why the note is not syncing, when it is held back for the user to resolve.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub held: Option<Held>,
+    /// What upstream said when it refused the note, if it said anything readable.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refusal: Option<String>,
 }
 
 /// Why a note is held back rather than synced.
@@ -413,6 +416,7 @@ mod tests {
             upstream_version: upstream_version.into(),
             local_version: local_version.into(),
             held: None,
+            refusal: None,
         }
     }
 
@@ -813,6 +817,7 @@ mod tests {
                         upstream_version: uv.into(),
                         local_version: lv.into(),
                         held: None,
+                        refusal: None,
                     })
                     .collect::<Vec<_>>()
             });

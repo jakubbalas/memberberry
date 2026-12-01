@@ -202,6 +202,7 @@ test("an update cannot reload over unsent offline edits", async ({ page, context
     await expect(editor).toContainText("Kept while updating.");
     expect(await page.locator('script[type="module"][src]').getAttribute("src")).not.toBe(build.entry);
     await context.setOffline(false);
-    await expect(page.locator(".connection-status")).toBeHidden({ timeout: 15_000 });
+    await expect(page.locator(".connection-status")).toHaveAttribute("data-state", "online", { timeout: 15_000 });
+    await expect(page.locator(".connection-status")).toHaveAttribute("data-pending", "0", { timeout: 15_000 });
   } finally { await context.setOffline(false); }
 });

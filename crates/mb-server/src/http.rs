@@ -626,6 +626,10 @@ pub fn router(state: Arc<AppState>) -> Router {
                     .layer(DefaultBodyLimit::max(8 * 1024)),
             )
             .route(
+                "/api/v1/vaults/{slug}/offline/retry",
+                post(desktop_sync::offline_retry).layer(DefaultBodyLimit::max(8 * 1024)),
+            )
+            .route(
                 "/api/v1/vaults/{slug}/recovered",
                 post(desktop_sync::recovered_place).layer(DefaultBodyLimit::max(8 * 1024)),
             )
@@ -1175,12 +1179,16 @@ async fn index(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Respon
     if state.authenticated_user(&headers).is_none() {
         return login_page(&state.sign_in_options()).into_response();
     }
-    page_with(
-        picker_policy(&state),
-        "Your vaults",
-        &vaults_home(&state, &headers),
-    )
-    .into_response()
+    let picker = vaults_home(&state, &headers);
+    let page = page_with(picker_policy(&state), "Your vaults", &picker.body);
+    // why: a `Refresh` header rather than script, which the picker's CSP forbids — the same
+    // way the connect page waits (§7.6.11). Only here: a picker under a dialog must not
+    // reload and throw the dialog away.
+    if picker.waiting {
+        ([(header::REFRESH, "3")], page).into_response()
+    } else {
+        page.into_response()
+    }
 }
 
 /// The picker may submit forms only where it carries them: in the desktop app (§7.6.11).
@@ -1208,16 +1216,23 @@ pub(super) fn vaults_home_with_dialog(
     dialog: &str,
 ) -> Response {
     let mut body = String::from("<div class=\"mb-under\" inert>");
-    body.push_str(&vaults_home(state, headers));
+    body.push_str(&vaults_home(state, headers).body);
     body.push_str("</div>");
     body.push_str(dialog);
     (status, page_with(picker_policy(state), title, &body)).into_response()
 }
 
+/// The vault picker's body, and whether a server's vaults are still on their way.
+struct Picker {
+    body: String,
+    /// A signed-in server's vault list has not been read yet: the page should reload.
+    waiting: bool,
+}
+
 /// The vault picker's body: a card per vault the reader can open, grouped by where it
 /// lives — on this device, or on each known server (§7.6.10, §7.6.11). In a browser there
 /// is one group and no heading.
-fn vaults_home(state: &AppState, headers: &HeaderMap) -> String {
+fn vaults_home(state: &AppState, headers: &HeaderMap) -> Picker {
     let mut local_cards = String::new();
     let mut server_cards: BTreeMap<String, String> = BTreeMap::new();
     let mut visible = 0;
@@ -1266,16 +1281,14 @@ fn vaults_home(state: &AppState, headers: &HeaderMap) -> String {
         body.push_str("<a class=\"mb-button mb-quiet mb-action\" href=\"/logout\">Log out</a>");
     }
     body.push_str("</div></div>");
+    let mut waiting = false;
     if desktop {
         let groups = state.server_groups();
-        for (origin, heading) in &groups {
-            body.push_str(heading);
-            let cards = server_cards.get(origin).map_or("", String::as_str);
-            push_vault_grid(
-                &mut body,
-                cards,
-                "Your vaults on this server will appear here in a moment.",
-            );
+        for group in &groups {
+            body.push_str(&group.head);
+            let cards = server_cards.get(&group.origin).map_or("", String::as_str);
+            waiting |= group.contents.awaits_reload(!cards.is_empty());
+            push_vault_grid(&mut body, cards, group.contents.empty_line());
             body.push_str("</section>");
         }
         body.push_str(
@@ -1310,7 +1323,7 @@ fn vaults_home(state: &AppState, headers: &HeaderMap) -> String {
     } else {
         push_vault_grid(&mut body, &local_cards, "");
     }
-    body
+    Picker { body, waiting }
 }
 
 /// This computer, drawn, for the picker's "On this device" heading.
@@ -7173,6 +7186,9 @@ a{color:var(--accent-primary)}\
 code{padding:.1em .35em;border-radius:var(--radius-sm);background:var(--surface-sunken);font-family:var(--font-mono);font-size:.9em;overflow-wrap:anywhere}\
 pre{padding:var(--space-6);border-radius:var(--radius-md);background:var(--surface-sunken);overflow-x:auto;font:var(--text-sm)/var(--leading-body) var(--font-mono)}\
 pre code{padding:0;background:none;font-size:inherit}\
+.mb-code-block{margin:var(--space-6) 0}\
+.mb-code-block pre{margin:0}\
+.mb-code-caption{margin:var(--space-2) 0 0;color:var(--text-muted);font:var(--text-sm)/var(--leading-snug) var(--font-body)}\
 blockquote{margin:var(--space-6) 0;padding:var(--space-2) 0 var(--space-2) var(--space-6);border-left:3px solid var(--border-subtle);color:var(--text-muted)}\
 table{width:100%;margin:var(--space-6) 0;border-collapse:collapse}\
 th,td{padding:var(--space-3) var(--space-4);border:1px solid var(--border-subtle);text-align:left}\

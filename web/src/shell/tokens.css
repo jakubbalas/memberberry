@@ -49,14 +49,16 @@
   /* warning is "something needs your attention but nothing is broken" — the offline
      indicator. danger is "this did not happen": a refused sign-in today. conflict is
      "two versions of this disagree and nobody has decided" — §3.5's callout and its count.
-     All three are checked for >= 4.5:1 against --surface-note in their own theme. A success
-     tint arrives with the feature that surfaces one.
+     success is "connected and current" — the steady dot beside a synced note, which stays
+     put rather than flashing a label on every keystroke's round trip.
+     All four are checked for >= 4.5:1 against every surface in their own theme.
 
      conflict is deliberately not danger: nothing failed and nothing was lost — both versions
      are in the note — so borrowing the colour of a refused sign-in would overstate it. It is
      the one cool hue in a warm palette, which is what makes it read as *different* rather
      than as worse. */
   --state-warning: #9a5b12;
+  --state-success: #2f6b3a;
   --state-danger: #a52016;
   --state-conflict: #6a3d9a;
 
@@ -270,6 +272,8 @@
     --focus-ring: #b6a1ed;
 
     --state-warning: #e0aa5f;
+
+    --state-success: #8ccf8f;
     --state-danger: #f2a09a;
     --state-conflict: #c4a2ef;
 
@@ -315,6 +319,7 @@
   --border-subtle: #e5e5e1;
   --focus-ring: #6651a3;
   --state-warning: #9a5b12;
+  --state-success: #2f6b3a;
   --state-danger: #a52016;
   --state-conflict: #6a3d9a;
   --series-0: #b03a2e;
@@ -356,6 +361,7 @@
   --border-subtle: #34343b;
   --focus-ring: #b6a1ed;
   --state-warning: #e0aa5f;
+  --state-success: #8ccf8f;
   --state-danger: #f2a09a;
   --state-conflict: #c4a2ef;
   --series-0: #f08b7d;
@@ -397,6 +403,7 @@
   --border-subtle: #3e4055;
   --focus-ring: #b4befe;
   --state-warning: #f9e2af;
+  --state-success: #a6e3a1;
   --state-danger: #f38ba8;
   --state-conflict: #cba6f7;
   --series-0: #f38ba8;

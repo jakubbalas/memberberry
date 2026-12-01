@@ -133,6 +133,8 @@ export default defineConfig({
       "/devices": backend,
       "/login": backend,
       "/logout": backend,
+      // why: the provider redirects the browser to 9011's /oidc/callback (SPEC §6.8.2).
+      "/oidc": backend,
       "/setup": backend,
       "/vaults": backend,
       "/s": backend,

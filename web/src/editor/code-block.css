@@ -1,0 +1,265 @@
+/* Notion-style code blocks with floating toolbar, syntax tokens and caption (SPEC §4.4, §20.1). */
+
+.mb-code-block {
+  margin: var(--space-5) 0;
+}
+
+.mb-code-surface {
+  position: relative;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--surface-sunken);
+  overflow: hidden;
+}
+
+.mb-code-toolbar {
+  position: absolute;
+  z-index: 2;
+  top: var(--space-3);
+  right: var(--space-3);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  max-width: calc(100% - var(--space-6));
+  padding: var(--space-1);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-sm);
+  font-family: var(--font-ui);
+  opacity: 0.78;
+}
+
+.mb-code-surface:hover > .mb-code-toolbar,
+.mb-code-surface:focus-within > .mb-code-toolbar,
+.mb-code-block[data-copied="true"] .mb-code-toolbar {
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .mb-code-toolbar,
+  .mb-code-action,
+  .mb-code-lang {
+    transition: opacity var(--motion-quick) ease, background-color var(--motion-quick) ease, color var(--motion-quick) ease;
+  }
+}
+
+.mb-code-lang-wrap {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.mb-code-lang {
+  min-height: calc(var(--control-height) - var(--space-2));
+  max-width: 11rem;
+  padding: 0 var(--space-3);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+  font: var(--weight-medium) var(--text-xs)/var(--leading-flat) var(--font-ui);
+  cursor: pointer;
+}
+
+.mb-code-lang:hover:not(:disabled) {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.mb-code-lang:disabled {
+  cursor: default;
+  opacity: 0.9;
+}
+
+.mb-code-lang:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring);
+  outline-offset: calc(-1 * var(--focus-ring-offset));
+}
+
+.mb-code-sep {
+  width: 1px;
+  height: var(--space-5);
+  background: var(--border-subtle);
+  flex: none;
+}
+
+.mb-code-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  min-width: calc(var(--control-height) - var(--space-2));
+  min-height: calc(var(--control-height) - var(--space-2));
+  padding: 0 var(--space-2);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+  font: var(--weight-medium) var(--text-xs)/var(--leading-flat) var(--font-ui);
+  cursor: pointer;
+}
+
+.mb-code-action svg {
+  width: var(--icon-size);
+  height: var(--icon-size);
+  flex: none;
+}
+
+.mb-code-action:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.mb-code-action[aria-pressed="true"] {
+  background: var(--surface-accent-soft);
+  color: var(--accent-primary);
+}
+
+.mb-code-copy[data-copied="true"] {
+  color: var(--state-success);
+}
+
+.mb-code-action:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring);
+  outline-offset: calc(-1 * var(--focus-ring-offset));
+}
+
+.mb-code-pre {
+  margin: 0;
+  padding: calc(var(--control-height) + var(--space-5)) var(--space-6) var(--space-6);
+  overflow-x: auto;
+  color: var(--text-primary);
+  font: var(--text-sm)/var(--leading-body) var(--font-mono);
+  tab-size: 2;
+  white-space: pre;
+}
+
+.mb-code-content {
+  display: block;
+  min-height: 1.5em;
+  padding: 0;
+  background: transparent;
+  font-family: inherit;
+  font-size: inherit;
+}
+
+.mb-code-block.mb-code-wrapped .mb-code-pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* Syntax-highlight decorations: contrast-checked palette tokens from tokens.css. */
+.mb-tok-keyword { color: var(--note-color-blue); }
+.mb-tok-string { color: var(--note-color-green); }
+.mb-tok-comment { color: var(--text-muted); font-style: italic; }
+.mb-tok-number { color: var(--note-color-orange); }
+.mb-tok-type { color: var(--note-color-purple); }
+.mb-tok-property { color: var(--note-color-pink); }
+
+/* Caption directly below the code surface, matching Notion's quiet caption style. */
+.mb-code-caption-wrap {
+  margin-top: var(--space-2);
+  padding: 0 var(--space-2);
+}
+
+.mb-code-caption-text {
+  margin: 0;
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-sm);
+  color: var(--text-muted);
+  font: var(--text-sm)/var(--leading-snug) var(--font-body);
+  overflow-wrap: anywhere;
+}
+
+.mb-code-caption-text[role="button"] {
+  cursor: text;
+}
+
+.mb-code-caption-text[role="button"]:hover {
+  background: var(--surface-hover);
+}
+
+.mb-code-caption-text:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring);
+  outline-offset: var(--focus-ring-offset);
+}
+
+.mb-code-caption-input {
+  display: block;
+  width: 100%;
+  min-height: var(--control-height);
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--surface-note);
+  color: var(--text-primary);
+  font: var(--text-sm)/var(--leading-snug) var(--font-body);
+}
+
+.mb-code-caption-input::placeholder {
+  color: var(--text-muted);
+}
+
+.mb-code-caption-input:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring);
+  outline-offset: var(--focus-ring-offset);
+}
+
+.mb-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+@media (max-width: 640px), (pointer: coarse) {
+  .mb-code-toolbar {
+    position: static;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    max-width: none;
+    border: 0;
+    border-bottom: 1px solid var(--border-subtle);
+    border-radius: 0;
+    box-shadow: none;
+    opacity: 1;
+  }
+
+  .mb-code-lang-wrap {
+    margin-right: auto;
+  }
+
+  .mb-code-lang {
+    min-height: var(--touch-target-min);
+  }
+
+  .mb-code-action {
+    min-width: var(--touch-target-min);
+    min-height: var(--touch-target-min);
+  }
+
+  .mb-code-pre {
+    padding: var(--space-5) var(--space-4);
+  }
+}
+
+@media print {
+  .mb-code-toolbar,
+  .mb-code-caption-input,
+  .mb-code-status {
+    display: none !important;
+  }
+
+  .mb-code-pre {
+    padding: var(--space-5);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+}

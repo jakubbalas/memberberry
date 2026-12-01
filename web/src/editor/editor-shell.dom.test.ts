@@ -418,8 +418,8 @@ describe("editor shell presence", () => {
 
     connection.set({ connected: true, pending: 0, synced: false });
 
-    expect(status.hidden).toBe(true);
     expect(status.dataset["state"]).toBe("online");
+    expect(status.textContent).toBe("");
     teardown();
   });
 
@@ -437,11 +437,27 @@ describe("editor shell presence", () => {
     expect(status.textContent).toBe("Offline — 4 unsent changes, saved on this device");
 
     connection.set({ connected: true, pending: 4, synced: false });
-    expect(status.hidden).toBe(false);
-    expect(status.textContent).toBe("Reconnected — sending 4 unsent changes");
-
+    expect(status.dataset["pending"]).toBe("4");
     connection.set({ connected: true, pending: 0, synced: false });
-    expect(status.hidden).toBe(true);
+    expect(status.dataset["pending"]).toBe("0");
+    teardown();
+  });
+
+  it("keeps a steady online dot while each keystroke is sent and acknowledged", async () => {
+    // Every keystroke is briefly one unsent change. Labelling that moment flashed a
+    // "Reconnected — sending" line on each key and made typing flicker.
+    const { panel, connection, teardown } = await mount();
+    const status = panel.querySelector<HTMLElement>(".connection-status");
+    if (status === null) throw new Error("connection status missing");
+    connection.set({ connected: true, pending: 0, synced: true });
+    const before = { hidden: status.hidden, text: status.textContent, state: status.dataset["state"], title: status.title };
+
+    connection.set({ connected: true, pending: 1, synced: true });
+    const during = { hidden: status.hidden, text: status.textContent, state: status.dataset["state"], title: status.title };
+    connection.set({ connected: true, pending: 0, synced: true });
+
+    expect(during).toEqual(before);
+    expect(before).toEqual({ hidden: false, text: "", state: "online", title: "Connected" });
     teardown();
   });
 
@@ -877,6 +893,10 @@ describe("what the control strip shows, and when", () => {
 describe("connectionMessage", () => {
   it("says nothing when there is nothing to say", () => {
     expect(connectionMessage({ connected: true, pending: 0, synced: false })).toBeUndefined();
+  });
+
+  it("says nothing in words while online changes are in flight", () => {
+    expect(connectionMessage({ connected: true, pending: 3, synced: true })).toBeUndefined();
   });
 
   it("keeps §7.5's promise that offline you are alone", () => {

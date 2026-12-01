@@ -208,6 +208,49 @@ describe("note editor keyboard input", () => {
     expect(editor.getJSON().content?.[0]?.content).toEqual([{ type: "text", text: "`code`" }]);
   });
 
+  it("typing ``` followed by a space creates an empty code block without literal backticks", () => {
+    const editor = open({ type: "doc", content: [{ type: "paragraph" }] });
+    type(editor, "``` ");
+    expect(editor.getJSON()).toMatchObject({ content: [{ type: "code_block", attrs: { lang: null } }] });
+    expect(editor.getText()).toBe("");
+    expect(editor.commands.undoInputRule()).toBe(true);
+    expect(editor.getJSON()).toMatchObject({ content: [{ type: "paragraph", content: [{ type: "text", text: "``` " }] }] });
+  });
+
+  it("typing ```lang followed by space or Enter sets the language and hides the fence notation", () => {
+    const bySpace = open({ type: "doc", content: [{ type: "paragraph" }] });
+    type(bySpace, "```javascript ");
+    expect(bySpace.getJSON()).toMatchObject({ content: [{ type: "code_block", attrs: { lang: "javascript" } }] });
+    expect(bySpace.getText()).toBe("");
+
+    const byEnter = open({ type: "doc", content: [{ type: "paragraph" }] });
+    type(byEnter, "```rust");
+    byEnter.view.dom.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    type(byEnter, "fn main() {}");
+    expect(byEnter.getJSON()).toMatchObject({ content: [{ type: "code_block", attrs: { lang: "rust" }, content: [{ type: "text", text: "fn main() {}" }] }] });
+  });
+
+  it("typing a closing ``` line and pressing Enter exits the code block without leaving backticks behind", () => {
+    const editor = open({ type: "doc", content: [{ type: "code_block", attrs: { lang: "javascript" }, content: [{ type: "text", text: "const x = 1;" }] }] });
+    editor.commands.setTextSelection(editor.state.doc.content.size - 1);
+    editor.view.dom.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    type(editor, "```");
+    editor.view.dom.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    type(editor, "After");
+    expect(editor.getJSON()).toMatchObject({
+      content: [
+        { type: "code_block", attrs: { lang: "javascript" }, content: [{ type: "text", text: "const x = 1;" }] },
+        { type: "paragraph", content: [{ type: "text", text: "After" }] },
+      ],
+    });
+  });
+
+  it("Backspace on an empty code block turns it back into a paragraph", () => {
+    const editor = open({ type: "doc", content: [{ type: "code_block" }] });
+    editor.commands.keyboardShortcut("Backspace");
+    expect(editor.getJSON()).toMatchObject({ content: [{ type: "paragraph" }] });
+  });
+
   it("Ctrl-Z on the focused editor undoes text entered via the editor input path", () => {
     const editor = open({ type: "doc", content: [{ type: "paragraph" }] });
     editor.view.focus();

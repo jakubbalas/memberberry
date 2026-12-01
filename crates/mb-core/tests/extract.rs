@@ -312,6 +312,10 @@ proptest::proptest! {
 fn code_block_words_are_counted() {
     // Code is prose for word-count purposes; a note that is mostly code is not empty.
     assert_eq!(ex("```rust\nfn main() {}\n```\n").word_count, 3);
+    assert_eq!(
+        ex("```rust caption=\"Entry point\"\nfn main() {}\n```\n").word_count,
+        5
+    );
 }
 
 #[test]

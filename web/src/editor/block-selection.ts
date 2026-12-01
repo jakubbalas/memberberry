@@ -29,8 +29,10 @@ export interface BlockSelection {
 }
 interface Marquee {
   readonly pointer: number;
+  /** Viewport start point at pointerdown; `origin` is the editor's box at that moment. */
   readonly x: number;
   readonly y: number;
+  readonly origin: { readonly left: number; readonly top: number };
   readonly units: readonly BlockMoveTarget[];
   readonly token: BlockMoveToken;
   endX: number;
@@ -54,6 +56,12 @@ export function mountBlockSelection(options: Options): BlockSelection {
   let marquee: Marquee | undefined;
   let frame: number | undefined;
   let destroyed = false;
+  // why: a wheel scroll mid-drag moves the content under a still pointer. The start point
+  // belongs to the content row where the drag began, so it travels with the editor's box.
+  const marqueeStart = (m: Marquee): { x: number; y: number } => {
+    const now = dom.getBoundingClientRect();
+    return { x: m.x + now.left - m.origin.left, y: m.y + now.top - m.origin.top };
+  };
   const current = (): BlockMoveToken | undefined => selected && mover.isCurrent(selected) ? selected : undefined;
   const render = (): void => {
     if (frame !== undefined) window.cancelAnimationFrame(frame);
@@ -85,7 +93,10 @@ export function mountBlockSelection(options: Options): BlockSelection {
       const rect = options.rect(unit);
       if (rect && rect.bottom >= bounds.top && rect.top <= bounds.bottom) add(rect, "block-selection-highlight");
     }
-    if (marquee?.active) add({ left: Math.min(marquee.x, marquee.endX), right: Math.max(marquee.x, marquee.endX), top: Math.min(marquee.y, marquee.endY), bottom: Math.max(marquee.y, marquee.endY) }, "block-selection-marquee");
+    if (marquee?.active) {
+      const start = marqueeStart(marquee);
+      add({ left: Math.min(start.x, marquee.endX), right: Math.max(start.x, marquee.endX), top: Math.min(start.y, marquee.endY), bottom: Math.max(start.y, marquee.endY) }, "block-selection-marquee");
+    }
   };
   const schedule = (): void => {
     if (!destroyed && frame === undefined && (selected || marquee)) frame = window.requestAnimationFrame(() => {
@@ -162,6 +173,10 @@ export function mountBlockSelection(options: Options): BlockSelection {
     if (event.shiftKey && current() && token) {
       event.preventDefault(); extendTo(token.start); editor.view.focus(); return;
     }
+    // why: without a block selection, Shift-press extends the native text selection from
+    // the caret. Blank space beside a line start or after a short line is the natural
+    // endpoint for that, so it must not be taken over as a marquee seed.
+    if (event.shiftKey) { clear(); return; }
     // why: blank space belongs to row selection across the entire pane; a drag beginning
     // on rendered content still belongs to native text selection.
     const rect = token && options.rect(token);
@@ -179,12 +194,14 @@ export function mountBlockSelection(options: Options): BlockSelection {
     // why: a plain click in blank space must still place the caret at the clicked row.
     editor.view.dispatch(editor.state.tr.setSelection(Selection.near(editor.state.doc.resolve(pos ?? scope.start))));
     editor.view.focus();
-    marquee = { pointer: event.pointerId, x: event.clientX, y: event.clientY, endX: event.clientX, endY: event.clientY, units: mover.targets(scope), token: scope, active: false };
+    const origin = dom.getBoundingClientRect();
+    marquee = { pointer: event.pointerId, x: event.clientX, y: event.clientY, origin: { left: origin.left, top: origin.top }, endX: event.clientX, endY: event.clientY, units: mover.targets(scope), token: scope, active: false };
     options.changed(undefined);
   };
   const updateMarquee = (): void => {
     if (!marquee || !mover.isCurrent(marquee.token)) { clear(); return; }
-    const top = Math.min(marquee.y, marquee.endY); const bottom = Math.max(marquee.y, marquee.endY);
+    const start = marqueeStart(marquee);
+    const top = Math.min(start.y, marquee.endY); const bottom = Math.max(start.y, marquee.endY);
     const hits = marquee.units.filter(unit => {
       if (unit.start === 0 && editor.state.doc.firstChild?.type.name === "heading" && editor.state.doc.firstChild.attrs["level"] === 1) return false;
       const rect = options.rect(unit);
@@ -213,6 +230,8 @@ export function mountBlockSelection(options: Options): BlockSelection {
   const cancel = (): void => { if (marquee) clear(); };
   const keydown = (event: KeyboardEvent): void => {
     if (event.defaultPrevented || options.dragging() || event.isComposing || editor.view.composing) return;
+    // why: form controls inside a NodeView (caption inputs, language pickers) own their own keys.
+    if (event.target instanceof window.Element && event.target.closest("input, select, textarea")) return;
     if (event.ctrlKey || event.metaKey) {
       // why: the browser dispatches copy/cut after keydown. Keep our separate range
       // alive until that event can write it; its native caret is deliberately collapsed.
