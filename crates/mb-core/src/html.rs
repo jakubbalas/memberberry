@@ -517,18 +517,35 @@ fn block(b: &Block, urls: &Urls<'_>, out: &mut String) {
         }
         BlockKind::Callout(c) => callout(c, urls, anchor, out),
         BlockKind::CodeBlock { lang, code } => {
-            out.push_str("<pre");
-            push_anchor(out, anchor);
-            out.push_str("><code");
-            if let Some(lang) = lang.as_deref().filter(|l| !l.is_empty()) {
-                // The `language-` convention is what every highlighter looks for.
-                out.push_str(" class=\"language-");
-                escape_attr(lang, out);
-                out.push('"');
+            let info = crate::code_info::parse(lang.as_deref());
+            if let Some(caption) = info.caption.as_deref() {
+                out.push_str("<figure class=\"mb-code-block\"");
+                push_anchor(out, anchor);
+                out.push_str("><pre><code");
+                if !info.language.is_empty() {
+                    out.push_str(" class=\"language-");
+                    escape_attr(&info.language, out);
+                    out.push('"');
+                }
+                out.push('>');
+                escape_text(code, out);
+                out.push_str("</code></pre><figcaption class=\"mb-code-caption\">");
+                escape_text(caption, out);
+                out.push_str("</figcaption></figure>");
+            } else {
+                out.push_str("<pre");
+                push_anchor(out, anchor);
+                out.push_str("><code");
+                if !info.language.is_empty() {
+                    // The `language-` convention is what every highlighter looks for.
+                    out.push_str(" class=\"language-");
+                    escape_attr(&info.language, out);
+                    out.push('"');
+                }
+                out.push('>');
+                escape_text(code, out);
+                out.push_str("</code></pre>");
             }
-            out.push('>');
-            escape_text(code, out);
-            out.push_str("</code></pre>");
         }
         BlockKind::Divider => {
             out.push_str("<hr");

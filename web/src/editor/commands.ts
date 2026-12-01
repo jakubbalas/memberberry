@@ -1,10 +1,12 @@
 /** Generated-schema-safe editor commands and Markdown input rules. */
 
 import { Extension, InputRule, markInputRule, textblockTypeInputRule, wrappingInputRule, type Editor } from "@tiptap/core";
+import { TextSelection } from "@tiptap/pm/state";
 import { liftListItem, sinkListItem, splitListItem } from "@tiptap/pm/schema-list";
 import { parseNaturalDate, toggledTaskAttributes, type TaskPriority } from "./task-metadata.js";
 import type { EmojiEntry } from "../notes.js";
 import { insertTable } from "./tables.js";
+import { MERMAID_ENTER } from "./mermaid-view.js";
 
 export type BlockKind = "paragraph" | "heading" | "bullet_list" | "ordered_list" | "task_item" | "blockquote" | "callout" | "code_block" | "divider" | "table";
 
@@ -45,12 +47,26 @@ export const memberberryInputRules = Extension.create({
       this.editor.isEditable && command(this.editor.state, this.editor.view.dispatch);
     return {
       Enter: () => {
+        if (this.editor.isEditable && enterCodeFence(this.editor)) return true;
+        if (this.editor.isEditable && exitClosingCodeFence(this.editor)) return true;
         if (item === undefined || !inList()) return false;
         const { $from } = this.editor.state.selection;
         // why: the list schema permits block*; generic splitBlock inserts a second
         // paragraph *inside* the item rather than a new sibling.
         if ($from.parent.content.size === 0) return apply(liftListItem(item));
         return apply(splitListItem(item));
+      },
+      Backspace: () => {
+        if (!this.editor.isEditable) return false;
+        const { state, view } = this.editor;
+        const { $from, empty } = state.selection;
+        const paragraph = state.schema.nodes["paragraph"];
+        if (!empty || paragraph === undefined || $from.parent.type.name !== "code_block" || $from.parent.content.size !== 0) {
+          return false;
+        }
+        const from = $from.before($from.depth);
+        view.dispatch(state.tr.setNodeMarkup(from, paragraph, {}));
+        return true;
       },
       Tab: () => item !== undefined && inList("bullet_list") && apply(sinkListItem(item)),
       "Shift-Tab": () => item !== undefined && inList("bullet_list") && apply(liftListItem(item)),
@@ -185,11 +201,69 @@ function blockContent(kind: Exclude<BlockKind, "table">) {
   }
 }
 
+const CODE_FENCE_LINE = /^```([a-zA-Z0-9_+#.-]*)$/;
+
 function codeFenceRule(): InputRule {
+  // why: delete the matched fence text while converting so literal ``` never stays inside the block.
   return new InputRule({
-    find: /^```\s$/,
-    handler: ({ commands }) => { commands.setNode("code_block"); },
+    find: /^```([a-zA-Z0-9_+#.-]*)\s$/,
+    handler: ({ state, range, match }) => {
+      const codeBlock = state.schema.nodes["code_block"];
+      if (codeBlock === undefined) return null;
+      const $start = state.doc.resolve(range.from);
+      if ($start.parent.type.name !== "paragraph") return null;
+      if (!$start.node(-1).canReplaceWith($start.index(-1), $start.indexAfter(-1), codeBlock)) return null;
+      const lang = match[1] !== undefined && match[1].length > 0 ? match[1] : null;
+      state.tr.delete(range.from, range.to).setBlockType(range.from, range.from, codeBlock, { lang });
+      if (lang?.toLowerCase() === "mermaid") state.tr.setMeta(MERMAID_ENTER, true);
+    },
   });
+}
+
+/** Converts a bare ```` ``` ```` or ```` ```lang ```` paragraph into a code block on Enter. */
+function enterCodeFence(editor: Editor): boolean {
+  const { state, view } = editor;
+  const { $from, empty } = state.selection;
+  const codeBlock = state.schema.nodes["code_block"];
+  if (!empty || codeBlock === undefined || $from.parent.type.name !== "paragraph") return false;
+  const match = CODE_FENCE_LINE.exec($from.parent.textContent);
+  if (match === null) return false;
+  if (!$from.node(-1).canReplaceWith($from.index(-1), $from.indexAfter(-1), codeBlock)) return false;
+  const before = $from.before($from.depth);
+  const after = $from.after($from.depth);
+  const lang = match[1] !== undefined && match[1].length > 0 ? match[1] : null;
+  const tr = state.tr.replaceWith(before, after, codeBlock.create({ lang }));
+  tr.setSelection(TextSelection.create(tr.doc, before + 1));
+  if (lang?.toLowerCase() === "mermaid") tr.setMeta(MERMAID_ENTER, true);
+  view.dispatch(tr.scrollIntoView());
+  return true;
+}
+
+/** Exits a code block cleanly when the user types a closing ```` ``` ```` line and presses Enter. */
+function exitClosingCodeFence(editor: Editor): boolean {
+  const { state, view } = editor;
+  const { $from, empty } = state.selection;
+  const paragraph = state.schema.nodes["paragraph"];
+  if (!empty || paragraph === undefined || $from.parent.type.name !== "code_block") return false;
+  if ($from.parentOffset !== $from.parent.content.size) return false;
+  const text = $from.parent.textContent;
+  const lastBreak = text.lastIndexOf("\n");
+  const lastLine = lastBreak === -1 ? text : text.slice(lastBreak + 1);
+  if (lastLine !== "```") return false;
+  const rawLang = typeof $from.parent.attrs["lang"] === "string" ? $from.parent.attrs["lang"].trim() : "";
+  const lang = (rawLang.split(/\s+/u, 1)[0] ?? "").toLowerCase();
+  if (lang === "markdown" || lang === "md") return false;
+  const before = $from.before($from.depth);
+  const after = $from.after($from.depth);
+  const trimmed = lastBreak === -1 ? "" : text.slice(0, lastBreak);
+  const updated = $from.parent.type.create(
+    $from.parent.attrs,
+    trimmed.length === 0 ? null : state.schema.text(trimmed),
+  );
+  const tr = state.tr.replaceWith(before, after, [updated, paragraph.create()]);
+  tr.setSelection(TextSelection.create(tr.doc, before + updated.nodeSize + 1));
+  view.dispatch(tr.scrollIntoView());
+  return true;
 }
 
 function taskRule(): InputRule {

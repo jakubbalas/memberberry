@@ -119,6 +119,18 @@ fn a_code_block_without_a_language_has_no_class() {
 }
 
 #[test]
+fn a_captioned_code_block_renders_a_figure_with_escaped_caption_and_clean_language() {
+    assert_eq!(
+        h("```javascript caption=\"Greets <user> & friends\"\nconsole.log(1);\n```\n"),
+        "<figure class=\"mb-code-block\"><pre><code class=\"language-javascript\">console.log(1);</code></pre><figcaption class=\"mb-code-caption\">Greets &lt;user&gt; &amp; friends</figcaption></figure>\n"
+    );
+    assert_eq!(
+        h("```caption=\"Plain caption\"\nplain\n```\n"),
+        "<figure class=\"mb-code-block\"><pre><code>plain</code></pre><figcaption class=\"mb-code-caption\">Plain caption</figcaption></figure>\n"
+    );
+}
+
+#[test]
 fn a_divider_becomes_an_hr() {
     assert_eq!(h("***\n"), "<hr />\n");
 }

@@ -268,3 +268,18 @@ fn compact_phrase_queries_mark_degradation_and_sort_hits_by_path() {
     assert!(search_segments_inner("(", [alpha.clone()]).is_err());
     assert!(search_segments_inner("body:road", [alpha[..40].to_vec()]).is_err());
 }
+
+#[test]
+fn code_info_boundary_round_trips_language_caption_and_extra() {
+    let encoded =
+        mb_wasm::format_code_info_inner("javascript", Some("Explains \"code\""), "linenos");
+    assert_eq!(
+        encoded.as_deref(),
+        Some("javascript linenos caption=\"Explains \\\"code\\\"\"")
+    );
+    let parsed = mb_wasm::parse_code_info_inner(encoded.as_deref());
+    assert_eq!(parsed.language, "javascript");
+    assert_eq!(parsed.caption.as_deref(), Some("Explains \"code\""));
+    assert_eq!(parsed.extra, "linenos");
+    assert_eq!(mb_wasm::format_code_info_inner("", None, ""), None);
+}

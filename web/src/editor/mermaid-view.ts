@@ -10,9 +10,13 @@
  */
 
 import { Extension } from "@tiptap/core";
-import { DOMSerializer, Fragment, type Node as PMNode } from "@tiptap/pm/model";
+import { Fragment, type Node as PMNode } from "@tiptap/pm/model";
 import { NodeSelection, Plugin, PluginKey, Selection, TextSelection, type EditorState, type Transaction } from "@tiptap/pm/state";
 import { Decoration, DecorationSet, type EditorView, type NodeView } from "@tiptap/pm/view";
+
+import { loadedCodeInfoCodec } from "../notes.js";
+import { CodeBlockView } from "./code-block-view.js";
+import { codeHighlightPlugin } from "./code-highlight.js";
 
 import { chartOptions, colorHue, colorStyle, drawnPhases, sectionColors, taskColors, tint } from "../gantt/colors.js";
 import { ganttLayout, PHASE_HEADER_PX, phaseBands, sharedMermaidRenderer, thinLabels, type MermaidOutcome, type MermaidRenderer } from "../mermaid/renderer.js";
@@ -30,7 +34,8 @@ export const MERMAID_RENDER_DELAY_MS = 400;
 export function isMermaidBlock(node: PMNode | null | undefined): node is PMNode {
   if (node?.type.name !== "code_block") return false;
   const lang = node.attrs["lang"];
-  return typeof lang === "string" && lang.trim().toLowerCase() === "mermaid";
+  if (typeof lang !== "string") return false;
+  return loadedCodeInfoCodec().parse(lang).language.toLowerCase() === "mermaid";
 }
 
 export interface MermaidViewOptions {
@@ -674,28 +679,15 @@ function editingDecorations(state: EditorState): DecorationSet {
   return DecorationSet.create(state.doc, [Decoration.node(pos, pos + node.nodeSize, {}, spec)]);
 }
 
-/** Builds the code-block view for one node: Mermaid blocks get a preview, others do not. */
+/** Builds the code-block view for one node: Mermaid blocks get a preview, others get the styled code view. */
 function codeBlockView(options: Required<MermaidViewOptions>) {
   return (node: PMNode, view: EditorView, getPos: () => number | undefined, decorations: readonly Decoration[]): NodeView => {
     if (isMermaidBlock(node)) return new MermaidBlockView(node, view, getPos, decorations, options);
-    return plainCodeBlock(node, view);
+    return new CodeBlockView(node, view, getPos, { isMermaid: isMermaidBlock });
   };
 }
 
-/** Exactly the schema's own rendering, recreated whenever the block's attributes change. */
-function plainCodeBlock(node: PMNode, view: EditorView): NodeView {
-  const toDOM = node.type.spec.toDOM;
-  const rendered = toDOM === undefined
-    ? { dom: view.dom.ownerDocument.createElement("pre") }
-    : DOMSerializer.renderSpec(view.dom.ownerDocument, toDOM(node));
-  return {
-    dom: rendered.dom,
-    ...(rendered.contentDOM === undefined ? {} : { contentDOM: rendered.contentDOM }),
-    update: (next) => next.type === node.type && next.sameMarkup(node) && !isMermaidBlock(next),
-  };
-}
-
-/** Mermaid previews for ` ```mermaid ` code blocks. Install at editor construction. */
+/** Mermaid previews and styled code blocks for `code_block` nodes. Install at editor construction. */
 export function mermaidViews(options: MermaidViewOptions = {}): Extension {
   const resolved: Required<MermaidViewOptions> = {
     renderer: options.renderer ?? sharedMermaidRenderer(),
@@ -709,7 +701,7 @@ export function mermaidViews(options: MermaidViewOptions = {}): Extension {
     // block selection, and leaving a diagram's source is moving the caret out, or Done.
     priority: 1,
     addProseMirrorPlugins() {
-      return [trackPlugin, new Plugin({
+      return [trackPlugin, codeHighlightPlugin(), new Plugin({
         key,
         props: {
           decorations: editingDecorations,

@@ -7138,6 +7138,9 @@ a{color:var(--accent-primary)}\
 code{padding:.1em .35em;border-radius:var(--radius-sm);background:var(--surface-sunken);font-family:var(--font-mono);font-size:.9em;overflow-wrap:anywhere}\
 pre{padding:var(--space-6);border-radius:var(--radius-md);background:var(--surface-sunken);overflow-x:auto;font:var(--text-sm)/var(--leading-body) var(--font-mono)}\
 pre code{padding:0;background:none;font-size:inherit}\
+.mb-code-block{margin:var(--space-6) 0}\
+.mb-code-block pre{margin:0}\
+.mb-code-caption{margin:var(--space-2) 0 0;color:var(--text-muted);font:var(--text-sm)/var(--leading-snug) var(--font-body)}\
 blockquote{margin:var(--space-6) 0;padding:var(--space-2) 0 var(--space-2) var(--space-6);border-left:3px solid var(--border-subtle);color:var(--text-muted)}\
 table{width:100%;margin:var(--space-6) 0;border-collapse:collapse}\
 th,td{padding:var(--space-3) var(--space-4);border:1px solid var(--border-subtle);text-align:left}\
