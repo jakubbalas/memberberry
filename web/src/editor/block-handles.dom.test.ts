@@ -230,6 +230,28 @@ it("shows the already-focused body root when mounted and restores touch actions 
   connection.set({ connected: false, synced: false, pending: 0 }); expect(group?.hidden).toBe(true);
   connection.set({ connected: true, synced: true, pending: 0 }); expect(group?.hidden).toBe(false);
 });
+it("keeps the handles steady while a typed change awaits acknowledgement, but refuses moves until it lands", async () => {
+  // Every keystroke is briefly one unsent update. Hiding the group for that round trip made
+  // ⋯ flicker on each key; the §8.4 refusal belongs at invocation, not in visibility.
+  const f = await open(); f.handles.destroy(); f.editor.commands.setTextSelection(f.start(2) + 1); f.editor.view.focus();
+  const connection = createConnectionStatus(); connection.set({ connected: true, synced: true, pending: 0 });
+  const handles = mountBlockHandles({ editor: f.editor, document: f.ydoc, panel: f.panel, noteKey: "typing-round-trip", connection }); cleanups.push(handles.destroy);
+  const group = Array.from(document.querySelectorAll<HTMLElement>(".block-handles")).at(-1);
+  expect(group?.hidden).toBe(false);
+  const typed = (): void => { connection.set({ connected: true, synced: true, pending: 1 }); };
+  f.ydoc.on("update", typed);
+  f.editor.commands.insertContent("x");
+  f.ydoc.off("update", typed);
+  const seen = [group?.hidden];
+  const before = await f.saved();
+  expect(handles.move("up")).toBe(false);
+  expect(await f.saved()).toBe(before);
+  seen.push(group?.hidden);
+  connection.set({ connected: true, synced: true, pending: 0 });
+  seen.push(group?.hidden);
+  expect(seen).toEqual([false, false, false]);
+  expect(handles.move("up")).toBe(true);
+});
 function key(f: Awaited<ReturnType<typeof open>>, value: string, shiftKey = false): KeyboardEvent {
   const event = new KeyboardEvent("keydown", { key: value, shiftKey, bubbles: true, cancelable: true });
   f.editor.view.dom.dispatchEvent(event); return event;

@@ -46,7 +46,12 @@ body {
 .presence-avatar { display: grid; width: var(--control-height); height: var(--control-height); place-items: center; border: 2px solid var(--surface-note); border-radius: var(--radius-round); color: var(--presence-label); background: var(--presence-color); font: var(--weight-bold) var(--text-xs)/var(--leading-flat) var(--font-ui); box-shadow: var(--shadow-sm); }
 .presence-avatar.is-idle { opacity: .45; }
 .connection-status { margin-left: auto; align-self: center; color: var(--text-muted); font: var(--weight-medium) var(--text-xs)/var(--leading-flat) var(--font-ui); }
-.connection-status[data-state="offline"]::before { content: ""; display: inline-block; width: var(--space-4); height: var(--space-4); margin-right: var(--space-3); border-radius: var(--radius-round); background: var(--state-warning); }
+/* A steady dot, not a label: online it is the whole indicator, so a keystroke's pending/flush
+   round trip changes nothing visible. Offline keeps its words beside an amber dot (§7.4). */
+.connection-status { display: inline-flex; align-items: center; gap: var(--space-3); }
+.connection-status::before { content: ""; flex: none; width: var(--space-4); height: var(--space-4); border-radius: var(--radius-round); background: var(--state-success); }
+.connection-status[data-state="offline"]::before { background: var(--state-warning); }
+.connection-status[data-state="refresh-required"]::before { background: var(--state-danger); }
 
 /* SPEC 7.5: a remote caret's name label fades after ~3s of stillness and returns on
    movement; the caret itself fades after 60s. Both are opacity transitions on a

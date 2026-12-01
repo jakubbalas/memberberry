@@ -49,8 +49,9 @@ async function openInSync(page: Page, note: string): Promise<Locator> {
   await page.goto(`/v/personal/${note}`);
   const editor = page.locator(".ProseMirror").first();
   await expect(editor).toContainText("A note this test may edit");
-  // Hidden means connected with nothing pending, which only happens after the sync frame.
-  await expect(page.locator(".connection-status")).toBeHidden({ timeout: 15_000 });
+  // Online with nothing pending only happens after the sync frame.
+  await expect(page.locator(".connection-status")).toHaveAttribute("data-state", "online", { timeout: 15_000 });
+  await expect(page.locator(".connection-status")).toHaveAttribute("data-pending", "0", { timeout: 15_000 });
   return editor;
 }
 

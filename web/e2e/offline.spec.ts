@@ -196,9 +196,10 @@ test("an edit made offline reaches the server when the network comes back", asyn
   await expect(status).toContainText("saved on this device");
 
   await context.setOffline(false);
-  // Hidden again means connected with nothing left to send — the flush went out. It is a
-  // stronger assertion than "online" because it is the pending count that has to reach zero.
-  await expect(status).toBeHidden({ timeout: 15_000 });
+  // Online with nothing left to send — the flush went out. The pending count is the stronger
+  // half: "online" alone is true the moment the socket opens.
+  await expect(status).toHaveAttribute("data-pending", "0", { timeout: 15_000 });
+  await expect(status).toHaveAttribute("data-state", "online");
 
   // C2: the proof is the file a text editor would open, not anything the browser says.
   const path = join(E2E_VAULT, ...note.split("/"));

@@ -2149,6 +2149,11 @@ it:
   difference, which is exact however many updates went unsent. The count is what the note
   header reports: "Offline — 3 unsent changes, saved on this device". Not *unsaved*: it is
   saved, on this device, and the thing that is true is that it is nowhere else.
+  Online, the header shows only a steady dot (`--state-success`; amber `--state-warning`
+  offline, `--state-danger` when a refresh is required) and no words, whatever is pending:
+  every keystroke is briefly one unsent change until the server acknowledges it, and
+  labelling that round trip ("Reconnected — sending 1 unsent change") flickered on every key
+  (2026-12-01, user report).
 - **Reconnection is exponential with equal jitter**, 1 s doubling to a 30 s cap, retried
   forever. A closed socket is the normal state of an offline-first application rather than an
   error; the cap is what makes "forever" affordable, and the jitter is what stops a hundred
@@ -3277,6 +3282,9 @@ in this iteration or relabel the failing partition probes as successes.
 - Refuse movement on known peer presence, multiple mounted editors of the same note,
   disconnected/not-yet-synced routed notes or outstanding unsent updates. Refuse read-only,
   source/waiting/composing/destroyed states and stale/cross-editor drag tokens at invocation.
+  The handles stay **visible** while the only refusal is this editor's own unsent updates —
+  every keystroke is one until acknowledged, and hiding `⋯` for it flickered on every key
+  (2026-12-01, user report). The refusal still applies when a move is invoked.
   Local-only synthetic fixtures are explicit controls, not proof of a routed online guard.
 - Move the labelled unit, preserving body, native/style marks, anchors, task metadata,
   media, nested content and the original first-H1 title. The original root-only slice is

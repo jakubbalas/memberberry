@@ -21,6 +21,10 @@
   folder-actions (mobile), branding (mobile), conflicts and theme (WebKit). The last
   three reported an aborted workspace-state PUT; determine whether save handling or
   test synchronization is wrong. Isolated passes do not close these failures.
+- Fix mobile `block-selection.spec.ts:274` ("Shift-click in just left of a line's first
+  glyph"): it fails on unmodified `6a58743` (2026-12-01).
+- Investigate `offline.spec.ts:96` showing heading `Projects/Roadmap` instead of `Roadmap`
+  (desktop and mobile) when it runs in a batch with the conflicts/block specs. It passes alone.
 - Investigate previously intermittent `workspace`, `pwa-refresh` and WebKit `conflicts`;
   make repeat fixtures independent (`home`, `conflicts`, `pwa-refresh`, and historically
   `tables`). Do not revive the resolved block-selection reconnect bug as an open item.
