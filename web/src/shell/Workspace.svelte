@@ -82,6 +82,7 @@
   import { obsidianDefaultBinding } from "./default-keymap.js";
   import { DeviceOffline } from "./device-offline.svelte.js";
   import {
+    heldNotice,
     offlineNotice,
     openable,
     recoveredAt,
@@ -247,6 +248,7 @@
     },
   };
   const recoveredLine = $derived(recoveredNotice(deviceOffline.snapshot));
+  const heldLine = $derived(heldNotice(deviceOffline.snapshot));
   /** Per window, so "Later" lasts until the app is started again. */
   const laterKey = $derived(`memberberry:recovered-later:${vaultSlug}`);
   let recoveredLater = $state(false);
@@ -274,6 +276,15 @@
     offlineStatus = "";
     void deviceOffline.apply(action).then((message) => {
       offlineStatus = message ?? "";
+    });
+  }
+  function retryFromTree(path: string): void {
+    offlineStatus = "Trying again…";
+    void deviceOffline.retry(path).then((message) => {
+      offlineStatus = message ?? "Synced.";
+      // why: a note that synced is upstream's now, listed by the server rather than by this
+      // app; refreshing keeps the tree from showing it twice or not at all in between.
+      if (message === undefined) void catalog.refresh();
     });
   }
   function openFromTree(path: string, newTab = false): void {
@@ -842,6 +853,9 @@
       {#if serverOffline !== undefined}
         <p class="server-offline" role="status">{serverOffline}</p>
       {/if}
+      {#if heldLine !== undefined}
+        <p class="held-notice" role="status">{heldLine}</p>
+      {/if}
       {#if recoveredLine !== undefined && !recoveredLater}
         <div class="recovered-notice" role="status">
           <p>{recoveredLine}</p>
@@ -863,6 +877,7 @@
         onopen={openFromTree}
         offline={deviceOffline.snapshot}
         onoffline={applyOffline}
+        onretry={retryFromTree}
         ondelete={deleteFromTree}
         ondeletefolder={deleteFolderFromTree}
         onmove={moveFromTree}

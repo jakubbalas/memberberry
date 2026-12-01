@@ -32,7 +32,8 @@ export type IconName =
   | "plus"
   | "more"
   | "close"
-  | "offline";
+  | "offline"
+  | "unsynced";
 
 /**
  * The path commands for each icon, outermost shape first.
@@ -69,4 +70,7 @@ export const ICON_PATHS: Readonly<Record<IconName, readonly string[]>> = {
   close: ["m6.5 6.5 11 11", "m17.5 6.5-11 11"],
   // A downward arrow into a tray: kept on this device (§7.6.10).
   offline: ["M12 4v10.5", "m7.5 10 4.5 4.5 4.5-4.5", "M5 19.5h14"],
+  // An open circle of arrows with a mark in its gap: a round trip that did not close. Not a
+  // warning triangle, which the editor uses for conflicts (§7.6.10).
+  unsynced: ["M19.5 12a7.5 7.5 0 1 1-2.2-5.3", "M17.5 3.5v3.3h-3.3", "M12 9v3.5", "M12 15.5h.01"],
 };

@@ -122,7 +122,7 @@ export function mountBlockHandles(options: BlockHandlesOptions): BlockHandles {
   };
   const position = (): void => {
     frame = undefined;
-    if (!token || !mover.isCurrent(token)) { hide(); return; }
+    if (!token || !mover.isVisible(token)) { hide(); return; }
     const rect = unitRect(token);
     if (!rect) { hide(); return; }
     const bounds = paneBounds();
@@ -163,9 +163,9 @@ export function mountBlockHandles(options: BlockHandlesOptions): BlockHandles {
   const refresh = (): void => {
     if (destroyed || applying || handingOff) return;
     if (selection.selecting()) { group.hidden = true; close(); return; }
-    if (drag || !menu.hidden) { if (!token || !mover.isCurrent(token)) hide(); return; }
+    if (drag || !menu.hidden) { if (!token || !mover.isVisible(token)) hide(); return; }
     const caret = editor.state.selection;
-    show(selection.current() ?? mover.capture(caret instanceof NodeSelection ? caret.from : caret.head));
+    show(selection.current() ?? mover.capture(caret instanceof NodeSelection ? caret.from : caret.head, true));
   };
   const nativeHandoff = (): void => {
     if (selection.current()) return;
@@ -179,7 +179,7 @@ export function mountBlockHandles(options: BlockHandlesOptions): BlockHandles {
     } catch { hide(); } finally { handingOff = false; }
   };
   const openMenu = (): boolean => {
-    if (!token || !mover.isCurrent(token)) { hide(); return false; }
+    if (!token || !mover.isCurrent(token)) { if (!token || !mover.isVisible(token)) hide(); return false; }
     syncControls(); menu.hidden = false; actions.setAttribute("aria-expanded", "true");
     (up.disabled ? down.disabled ? menu : down : up).focus({ preventScroll: true }); schedule(); return true;
   };
@@ -187,7 +187,7 @@ export function mountBlockHandles(options: BlockHandlesOptions): BlockHandles {
   const move = (direction: "up" | "down"): boolean => {
     refresh();
     const current = token;
-    if (!current || !mover.isCurrent(current)) { hide(); return false; }
+    if (!current || !mover.isCurrent(current)) { if (!current || !mover.isVisible(current)) hide(); return false; }
     close(); applying = true;
     const selected = selection.current() !== undefined;
     let applied = false;
@@ -228,11 +228,11 @@ export function mountBlockHandles(options: BlockHandlesOptions): BlockHandles {
       // why: posAtDOM(p, 0) always selects the first line, even when hovering a later <br> row.
       const pos = editor.view.posAtCoords({ left: event.clientX, top: event.clientY })?.pos;
       if (event.target === dom && pos === undefined) return;
-      show(mover.capture(pos ?? editor.view.posAtDOM(event.target, 0)));
+      show(mover.capture(pos ?? editor.view.posAtDOM(event.target, 0), true));
     } catch {
       // why: non-layout DOM test hosts cannot hit-test coordinates; native DOM positions
       // still support keyboard movement and node hover there.
-      try { show(mover.capture(editor.view.posAtDOM(event.target, 0))); } catch { hide(); }
+      try { show(mover.capture(editor.view.posAtDOM(event.target, 0), true)); } catch { hide(); }
     }
   };
   const leave = (event: PointerEvent): void => {
@@ -273,7 +273,15 @@ export function mountBlockHandles(options: BlockHandlesOptions): BlockHandles {
   const nativeDrag = (event: Event): void => { event.preventDefault(); event.stopImmediatePropagation(); };
   const editorNativeDrag = (event: Event): void => { if (drag) nativeDrag(event); };
   const reflow = (): void => { if (drag) drag.boundaries = undefined; schedule(); };
-  const invalidate = (): void => { if (!applying) { selection.refresh(); if (token && !mover.isCurrent(token)) hide(); } };
+  const invalidate = (): void => {
+    if (applying) return;
+    selection.refresh();
+    if (!token || mover.isVisible(token)) return;
+    // why: every keystroke replaces the document, so the shown capture goes stale on each key.
+    // Hiding and waiting for the next selection event toggled the group on every keystroke;
+    // recapturing at the caret keeps it put. Drag and an open menu still drop a stale token.
+    if (!drag && menu.hidden && !editor.isDestroyed && editor.view.hasFocus()) refresh(); else hide();
+  };
   const startComposition = (): void => { composing = true; hide(); };
   const endComposition = (): void => { composing = false; };
   const focusChanged = (event: FocusEvent): void => {

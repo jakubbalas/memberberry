@@ -126,6 +126,6 @@ test("the leading checkbox in the main panel completes the canonical source task
   await expect(again).toHaveCount(0);
   await expect(page.locator(".editor-surface .tiptap .task-checkbox")).toHaveAttribute("aria-checked", "true");
   await expect(page.locator(".connection-status")).toHaveAttribute("data-state", "online");
-  await expect(page.locator(".connection-status")).toBeHidden();
+  await expect(page.locator(".connection-status")).toHaveAttribute("data-pending", "0");
   expect(readFileSync(join(E2E_VAULT, path), "utf8")).toBe(completed);
 });

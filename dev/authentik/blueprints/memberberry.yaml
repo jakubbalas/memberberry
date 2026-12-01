@@ -1,0 +1,135 @@
+# Development blueprint: the Memberberry application, its groups and test users.
+#
+# DEVELOPMENT ONLY — the client secret and every password here are fixed and public.
+# Applied automatically by the authentik worker from /blueprints/memberberry (compose.yaml).
+# The test users are listed in README.md ("Signing in through the development authentik").
+version: 1
+metadata:
+  name: Memberberry (development)
+  labels:
+    blueprints.goauthentik.io/description: Memberberry dev OIDC client, groups and test users
+entries:
+  # ------------------------------------------------------------------ groups
+  - model: authentik_core.group
+    id: group-admins
+    identifiers: {name: mb-admins}
+    attrs: {name: mb-admins}
+  - model: authentik_core.group
+    id: group-users
+    identifiers: {name: mb-users}
+    attrs: {name: mb-users}
+  - model: authentik_core.group
+    id: group-external
+    identifiers: {name: mb-external}
+    attrs: {name: mb-external}
+  # why: a group name with a space, to see what Memberberry's `GroupName` does with one.
+  - model: authentik_core.group
+    id: group-field-team
+    identifiers: {name: Field Team}
+    attrs: {name: Field Team}
+
+  # ------------------------------------------------------------------ users
+  # Every test user's password is `memberberry-dev`.
+  - model: authentik_core.user
+    identifiers: {username: mbadmin}
+    attrs:
+      username: mbadmin
+      name: Morgan Admin
+      email: mbadmin@memberberry.test
+      password: memberberry-dev
+      groups: [!KeyOf group-admins, !KeyOf group-users]
+  - model: authentik_core.user
+    identifiers: {username: alice}
+    attrs:
+      username: alice
+      name: Alice Member
+      email: alice@memberberry.test
+      password: memberberry-dev
+      groups: [!KeyOf group-users, !KeyOf group-field-team]
+  - model: authentik_core.user
+    identifiers: {username: bob}
+    attrs:
+      username: bob
+      name: Bob Member
+      email: bob@memberberry.test
+      password: memberberry-dev
+      groups: [!KeyOf group-users]
+  - model: authentik_core.user
+    identifiers: {username: erin}
+    attrs:
+      username: erin
+      name: Erin External
+      email: erin@external.test
+      password: memberberry-dev
+      groups: [!KeyOf group-external]
+  # why: in no group, so authentik's application policy must refuse her before Memberberry
+  # ever sees a token.
+  - model: authentik_core.user
+    identifiers: {username: nora}
+    attrs:
+      username: nora
+      name: Nora Nogroup
+      email: nora@memberberry.test
+      password: memberberry-dev
+      groups: []
+
+  # ------------------------------------------------------------------ OIDC client
+  # why: authentik's stock `email` scope sends `email_verified: false` for everyone, and
+  # Memberberry links an existing account only on a verified email (SPEC §6.8.2), so with the
+  # stock mapping no account is ever linked. Every email in this directory is set by an
+  # administrator, never typed by the person, which is what makes asserting it honest here.
+  # An operator whose enrolment lets people enter their own email must not copy this as is.
+  - model: authentik_providers_oauth2.scopemapping
+    id: scope-email-verified
+    identifiers: {name: "Memberberry: email (administrator-verified)"}
+    attrs:
+      name: "Memberberry: email (administrator-verified)"
+      scope_name: email
+      description: Email address, asserted verified because administrators set it
+      expression: |
+        return {
+            "email": request.user.email,
+            "email_verified": bool(request.user.email),
+        }
+
+  - model: authentik_providers_oauth2.oauth2provider
+    id: provider
+    identifiers: {name: memberberry}
+    attrs:
+      name: memberberry
+      authorization_flow: !Find [authentik_flows.flow, [slug, default-provider-authorization-implicit-consent]]
+      invalidation_flow: !Find [authentik_flows.flow, [slug, default-provider-invalidation-flow]]
+      client_type: confidential
+      # why: authentik 2026.8 allows only the grant types listed here, and a provider created
+      # by a blueprint starts with none, so every authorize request is refused as malformed.
+      # Memberberry uses the code flow only (SPEC §6.8.2).
+      grant_types: [authorization_code]
+      client_id: memberberry-dev
+      client_secret: memberberry-dev-only-client-secret
+      redirect_uris:
+        - {matching_mode: strict, url: "http://localhost:9011/oidc/callback"}
+      signing_key: !Find [authentik_crypto.certificatekeypair, [name, authentik Self-signed Certificate]]
+      # why: Memberberry reads the person's claims from the ID token, not from userinfo.
+      include_claims_in_id_token: true
+      property_mappings:
+        - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-openid]]
+        - !KeyOf scope-email-verified
+        - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-profile]]
+
+  - model: authentik_core.application
+    id: application
+    identifiers: {slug: memberberry}
+    attrs:
+      name: Memberberry
+      slug: memberberry
+      provider: !KeyOf provider
+      meta_launch_url: http://localhost:9011/
+      # why: any one of the bindings below admits a person; nobody else reaches Memberberry.
+      policy_engine_mode: any
+
+  - model: authentik_policies.policybinding
+    identifiers: {target: !KeyOf application, group: !KeyOf group-users}
+    attrs: {target: !KeyOf application, group: !KeyOf group-users, order: 0}
+  - model: authentik_policies.policybinding
+    identifiers: {target: !KeyOf application, group: !KeyOf group-external}
+    attrs: {target: !KeyOf application, group: !KeyOf group-external, order: 1}

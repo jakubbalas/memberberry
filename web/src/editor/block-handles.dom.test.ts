@@ -230,6 +230,28 @@ it("shows the already-focused body root when mounted and restores touch actions 
   connection.set({ connected: false, synced: false, pending: 0 }); expect(group?.hidden).toBe(true);
   connection.set({ connected: true, synced: true, pending: 0 }); expect(group?.hidden).toBe(false);
 });
+it("keeps the handles steady while a typed change awaits acknowledgement, but refuses moves until it lands", async () => {
+  // Every keystroke is briefly one unsent update. Hiding the group for that round trip made
+  // ⋯ flicker on each key; the §8.4 refusal belongs at invocation, not in visibility.
+  const f = await open(); f.handles.destroy(); f.editor.commands.setTextSelection(f.start(2) + 1); f.editor.view.focus();
+  const connection = createConnectionStatus(); connection.set({ connected: true, synced: true, pending: 0 });
+  const handles = mountBlockHandles({ editor: f.editor, document: f.ydoc, panel: f.panel, noteKey: "typing-round-trip", connection }); cleanups.push(handles.destroy);
+  const group = Array.from(document.querySelectorAll<HTMLElement>(".block-handles")).at(-1);
+  expect(group?.hidden).toBe(false);
+  const typed = (): void => { connection.set({ connected: true, synced: true, pending: 1 }); };
+  f.ydoc.on("update", typed);
+  f.editor.commands.insertContent("x");
+  f.ydoc.off("update", typed);
+  const seen = [group?.hidden];
+  const before = await f.saved();
+  expect(handles.move("up")).toBe(false);
+  expect(await f.saved()).toBe(before);
+  seen.push(group?.hidden);
+  connection.set({ connected: true, synced: true, pending: 0 });
+  seen.push(group?.hidden);
+  expect(seen).toEqual([false, false, false]);
+  expect(handles.move("up")).toBe(true);
+});
 function key(f: Awaited<ReturnType<typeof open>>, value: string, shiftKey = false): KeyboardEvent {
   const event = new KeyboardEvent("keydown", { key: value, shiftKey, bubbles: true, cancelable: true });
   f.editor.view.dom.dispatchEvent(event); return event;
@@ -385,6 +407,46 @@ it("margin marquee selects full rows, Shift-click extends them and cancel remove
   f.editor.view.dom.dispatchEvent(pointer("pointerdown", 80, 145)); document.dispatchEvent(pointer("pointermove", 200, 280));
   document.dispatchEvent(new Event("pointercancel"));
   expect(document.querySelectorAll(".block-selection-highlight, .block-selection-marquee")).toHaveLength(0);
+});
+it("scrolling during a marquee keeps its start on the content row and extends the range", async () => {
+  const f = await open(); f.editor.commands.setTextSelection(f.start(1) + 2);
+  let scrolled = 0;
+  const box = (left: number, top: number, width: number, height: number) => () => new DOMRect(left, top - scrolled, width, height);
+  vi.spyOn(f.panel, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 700, 600));
+  vi.spyOn(f.editor.view.dom, "getBoundingClientRect").mockImplementation(box(100, 0, 500, 400));
+  for (let i = 0; i < 4; i++) {
+    const el = f.editor.view.nodeDOM(f.start(i)); if (!(el instanceof HTMLElement)) throw new Error("missing row DOM");
+    vi.spyOn(el, "getBoundingClientRect").mockImplementation(box(100, 50 + i * 100, 500, 40));
+  }
+  vi.spyOn(f.editor.view, "posAtCoords").mockImplementation(() => ({ pos: f.start(2) + 1, inside: -1 }));
+  const frame = () => new Promise<void>(resolve => window.requestAnimationFrame(() => resolve()));
+  f.editor.view.dom.dispatchEvent(pointer("pointerdown", 400, 245));
+  document.dispatchEvent(pointer("pointermove", 400, 280)); await frame();
+  expect(document.querySelector(".block-selection-status")?.textContent).toContain("1 block selected");
+  // why: a wheel scroll while the button is held moves content under a still pointer.
+  scrolled = 200; document.dispatchEvent(new Event("scroll")); await frame();
+  expect(document.querySelector(".block-selection-status")?.textContent).toContain("2 blocks selected");
+  document.dispatchEvent(pointer("pointerup", 400, 280));
+});
+it.each([
+  { x: 80, label: "the left margin beside a line start" },
+  { x: 400, label: "blank space after a short line" },
+])("Shift-press in $label without a block selection is left to native text extension", async ({ x }) => {
+  const f = await open(); f.editor.commands.setTextSelection(f.start(1) + 1);
+  vi.spyOn(f.panel, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 700, 600));
+  for (let i = 0; i < 4; i++) {
+    const el = f.editor.view.nodeDOM(f.start(i)); if (!(el instanceof HTMLElement)) throw new Error("missing row DOM");
+    vi.spyOn(el, "getBoundingClientRect").mockReturnValue(new DOMRect(100, 50 + i * 100, 500, 40));
+  }
+  vi.spyOn(f.editor.view, "posAtCoords").mockImplementation(coords => ({ pos: f.start(coords.top < 200 ? 1 : coords.top < 300 ? 2 : 3) + 1, inside: -1 }));
+  const before = f.editor.state.selection.head;
+  const down = pointer("pointerdown", x, 270); Object.defineProperty(down, "shiftKey", { value: true });
+  f.editor.view.dom.dispatchEvent(down);
+  document.dispatchEvent(pointer("pointermove", x, 370));
+  await new Promise<void>(resolve => window.requestAnimationFrame(() => resolve()));
+  document.dispatchEvent(pointer("pointerup", x, 370));
+  expect({ prevented: down.defaultPrevented, head: f.editor.state.selection.head, overlays: document.querySelectorAll(".block-selection-highlight, .block-selection-marquee").length })
+    .toEqual({ prevented: false, head: before, overlays: 0 });
 });
 
 it.each([

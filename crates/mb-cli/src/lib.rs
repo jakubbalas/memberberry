@@ -715,6 +715,11 @@ fn read_password(stdin: &mut dyn Read) -> Result<String, String> {
     if password.is_empty() {
         return Err("password input was empty".to_string());
     }
+    // why: a line break inside the password would be stored, and no sign-in form can type
+    // one — the account would exist with a password nobody can enter.
+    if password.contains(['\r', '\n']) {
+        return Err("password input must be a single line".to_string());
+    }
     Ok(password)
 }
 
@@ -1161,6 +1166,20 @@ mod tests {
         ] {
             assert!(!super::reads_password_from_terminal(&argv(args)));
         }
+    }
+
+    #[test]
+    fn a_password_with_a_second_line_is_refused_rather_than_stored_unusable() {
+        // why: `printf 'pw\npw\n' | user setup --password-stdin` once created an
+        // administrator whose password contained a newline, which no form can type.
+        let mut input: &[u8] = b"pw-one\npw-one\n";
+        assert!(super::read_password(&mut input).is_err());
+    }
+
+    #[test]
+    fn a_single_password_line_reads_without_its_line_ending() {
+        let mut input: &[u8] = b"pw-one\r\n";
+        assert_eq!(super::read_password(&mut input), Ok("pw-one".to_string()));
     }
 
     #[test]

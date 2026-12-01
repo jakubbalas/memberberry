@@ -5,6 +5,8 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -15,6 +17,21 @@ from typing import Callable
 
 ROOT = Path(__file__).resolve().parent.parent
 POLL_SECONDS = 0.4
+AUTHENTIK_COMPOSE = ROOT / "dev/authentik/compose.yaml"
+AUTHENTIK_LOG = ROOT / "local/dev/authentik-up.log"
+
+# The development provider's client, matching dev/authentik/blueprints/memberberry.yaml.
+# DEVELOPMENT ONLY: the secret is fixed and public, like everything in that blueprint.
+DEV_OIDC_TABLE = """
+# Added by `make dev` for the development authentik on localhost:9014 (README.md).
+# Remove this table to stop offering it; `make dev` adds it only when no [oidc] table exists.
+[oidc]
+issuer = "http://localhost:9014/application/o/memberberry/"
+client_id = "memberberry-dev"
+client_secret = "memberberry-dev-only-client-secret"
+redirect_url = "http://localhost:9011/oidc/callback"
+name = "authentik (dev)"
+"""
 
 
 def files_under(*roots: Path) -> list[Path]:
@@ -123,6 +140,54 @@ def prepare_frontend() -> None:
     subprocess.run(["npm", "--prefix", "web", "run", "build"], cwd=ROOT, check=True)
 
 
+def dev_config_path() -> Path:
+    """The server.toml `cargo run -p mb-cli -- serve` reads (mb-cli `config_path`)."""
+    data_dir = os.environ.get("MEMBERBERRY_DATA_DIR")
+    if data_dir:
+        return Path(data_dir) / "server.toml"
+    home = Path.home()
+    if sys.platform == "darwin":
+        return home / "Library/Application Support/memberberry/server.toml"
+    xdg = os.environ.get("XDG_DATA_HOME")
+    return (Path(xdg) if xdg else home / ".local/share") / "memberberry/server.toml"
+
+
+def ensure_dev_oidc(config: Path) -> bool:
+    """Adds the development provider to `config` unless it already has an `[oidc]` table.
+
+    Returns whether it wrote. An existing table is the developer's and is never touched.
+    """
+    text = config.read_text() if config.exists() else ""
+    if re.search(r"(?m)^\s*\[oidc\]", text):
+        return False
+    config.parent.mkdir(parents=True, exist_ok=True)
+    separator = "" if text == "" or text.endswith("\n") else "\n"
+    config.write_text(text + separator + DEV_OIDC_TABLE)
+    return True
+
+
+def start_authentik() -> None:
+    """Brings the development authentik up in the background, without waiting for it.
+
+    It stays up when `make dev` exits, so the next start signs in at once.
+    """
+    if shutil.which("podman") is None:
+        print("dev: podman not found; provider sign-in unavailable, passwords still work", flush=True)
+        return
+    AUTHENTIK_LOG.parent.mkdir(parents=True, exist_ok=True)
+    with AUTHENTIK_LOG.open("w") as log:
+        # why: its own session, so Ctrl-C on `make dev` does not interrupt a half-pulled image
+        # or a container mid-start; `up -d` is idempotent when everything already runs.
+        subprocess.Popen(
+            ["podman", "compose", "-f", str(AUTHENTIK_COMPOSE), "up", "-d"],
+            cwd=ROOT,
+            stdout=log,
+            stderr=subprocess.STDOUT,
+            start_new_session=True,
+        )
+    print(f"dev: authentik starting on http://localhost:9014 (log: {AUTHENTIK_LOG.relative_to(ROOT)})", flush=True)
+
+
 def backend_command() -> list[str]:
     return [os.environ.get("CARGO", "cargo"), "run", "-p", "mb-cli", "--", "serve"]
 
@@ -139,7 +204,29 @@ def self_test() -> None:
     if ROOT / "web/package.json" not in vite_configuration():
         raise SystemExit("dev-check: package.json is not watched")
     restart_settles()
+    dev_oidc_is_added_once_and_never_overwrites()
     print("dev-check: ok")
+
+
+def dev_oidc_is_added_once_and_never_overwrites() -> None:
+    with tempfile.TemporaryDirectory() as directory:
+        config = Path(directory) / "nested/server.toml"
+        if not ensure_dev_oidc(config) or "[oidc]" not in config.read_text():
+            raise SystemExit("dev-check: a missing server.toml did not gain the dev [oidc] table")
+        if ensure_dev_oidc(config) or len(re.findall(r"(?m)^\[oidc\]", config.read_text())) != 1:
+            raise SystemExit("dev-check: the dev [oidc] table was added twice")
+
+        existing = Path(directory) / "server.toml"
+        mine = '[[vaults]]\nslug = "personal"\npath = "~/n"\n\n[oidc]\nissuer = "https://mine/"\n'
+        existing.write_text(mine)
+        if ensure_dev_oidc(existing) or existing.read_text() != mine:
+            raise SystemExit("dev-check: a developer's own [oidc] table was changed")
+
+        vaults_only = Path(directory) / "vaults.toml"
+        vaults_only.write_text('[[vaults]]\nslug = "personal"\npath = "~/n"')
+        ensure_dev_oidc(vaults_only)
+        if not vaults_only.read_text().startswith('[[vaults]]\nslug = "personal"\npath = "~/n"\n'):
+            raise SystemExit("dev-check: the dev [oidc] table was not appended after existing settings")
 
 
 def restart_settles() -> None:
@@ -166,6 +253,9 @@ def restart_settles() -> None:
 
 
 def run() -> int:
+    start_authentik()
+    if ensure_dev_oidc(dev_config_path()):
+        print(f"dev: added the dev authentik [oidc] table to {dev_config_path()}", flush=True)
     prepare_frontend()
     backend = start(backend_command())
     frontend = launch_frontend()
@@ -174,6 +264,9 @@ def run() -> int:
     vite_state = snapshot(vite_configuration())
     print("dev: application with HMR at http://127.0.0.1:9011", flush=True)
     print("dev: Rust server at http://127.0.0.1:9010", flush=True)
+    # why: authentik redirects to the registered http://localhost:9011/oidc/callback, and the
+    # sign-in's state cookie belongs to the host that set it, so 127.0.0.1 cannot finish one.
+    print("dev: sign in through authentik at http://localhost:9011 (not 127.0.0.1)", flush=True)
 
     try:
         while True:

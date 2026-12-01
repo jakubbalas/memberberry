@@ -46,7 +46,12 @@ body {
 .presence-avatar { display: grid; width: var(--control-height); height: var(--control-height); place-items: center; border: 2px solid var(--surface-note); border-radius: var(--radius-round); color: var(--presence-label); background: var(--presence-color); font: var(--weight-bold) var(--text-xs)/var(--leading-flat) var(--font-ui); box-shadow: var(--shadow-sm); }
 .presence-avatar.is-idle { opacity: .45; }
 .connection-status { margin-left: auto; align-self: center; color: var(--text-muted); font: var(--weight-medium) var(--text-xs)/var(--leading-flat) var(--font-ui); }
-.connection-status[data-state="offline"]::before { content: ""; display: inline-block; width: var(--space-4); height: var(--space-4); margin-right: var(--space-3); border-radius: var(--radius-round); background: var(--state-warning); }
+/* A steady dot, not a label: online it is the whole indicator, so a keystroke's pending/flush
+   round trip changes nothing visible. Offline keeps its words beside an amber dot (§7.4). */
+.connection-status { display: inline-flex; align-items: center; gap: var(--space-3); }
+.connection-status::before { content: ""; flex: none; width: var(--space-4); height: var(--space-4); border-radius: var(--radius-round); background: var(--state-success); }
+.connection-status[data-state="offline"]::before { background: var(--state-warning); }
+.connection-status[data-state="refresh-required"]::before { background: var(--state-danger); }
 
 /* SPEC 7.5: a remote caret's name label fades after ~3s of stillness and returns on
    movement; the caret itself fades after 60s. Both are opacity transitions on a
@@ -241,8 +246,8 @@ button.task-chip-inline:hover { border-color: var(--accent-primary); color: var(
 .offline-status { margin: var(--space-6) var(--space-4) 0; color: var(--text-muted); font: var(--text-xs)/var(--leading-snug) var(--font-ui); }
 /* SPEC 7.6.10: the app cannot reach a server vault's server. The same dot as the editor's
    connection status, which speaks only for the open note; this speaks for the vault. */
-.server-offline { display: flex; gap: var(--space-3); margin: var(--space-4) var(--space-4); padding: var(--space-3) var(--space-4); border: 1px solid var(--border-subtle); border-radius: var(--radius-md); color: var(--text-muted); background: var(--surface-raised); font: var(--text-xs)/var(--leading-snug) var(--font-ui); }
-.server-offline::before { content: ""; flex: 0 0 auto; width: var(--space-4); height: var(--space-4); margin-top: var(--space-2); border-radius: var(--radius-round); background: var(--state-warning); }
+.server-offline, .held-notice { display: flex; gap: var(--space-3); margin: var(--space-4) var(--space-4); padding: var(--space-3) var(--space-4); border: 1px solid var(--border-subtle); border-radius: var(--radius-md); color: var(--text-muted); background: var(--surface-raised); font: var(--text-xs)/var(--leading-snug) var(--font-ui); }
+.server-offline::before, .held-notice::before { content: ""; flex: 0 0 auto; width: var(--space-4); height: var(--space-4); margin-top: var(--space-2); border-radius: var(--radius-round); background: var(--state-warning); }
 /* SPEC 7.6.7: recovered notes. The workspace line counts them; the banner on a recovered
    note offers the two choices. Both keyboard-reachable buttons, both styled as the panel's. */
 .recovered-notice { margin: 0 var(--space-4) var(--space-4); padding: var(--space-3) var(--space-4); border: 1px solid var(--border-subtle); border-radius: var(--radius-md); color: var(--text-primary); background: var(--surface-raised); font: var(--text-xs)/var(--leading-snug) var(--font-ui); }
@@ -338,6 +343,7 @@ aside[data-callout="conflict"] > [data-callout-title] { color: var(--state-confl
 .tree-label { flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* §7.6.10: a note kept on this device, and one that cannot open while the server is away. */
 .tree-offline { flex: 0 0 auto; display: inline-flex; color: var(--text-muted); }
+.tree-unsynced { flex: 0 0 auto; display: inline-flex; color: var(--state-warning); }
 .tree-row[data-unavailable="true"] { color: var(--text-muted); opacity: 0.55; }
 .tree-conflicts { flex: 0 0 auto; min-width: var(--space-5); padding: var(--space-1); border-radius: var(--radius-sm); color: var(--state-conflict); background: color-mix(in srgb, var(--state-conflict) 10%, var(--surface-raised)); font: var(--weight-bold) var(--text-2xs)/var(--leading-flat) var(--font-ui); text-align: center; }
 .tree-bookmark { flex: 0 0 auto; padding: 0 var(--space-1); border: 0; color: var(--text-muted); background: none; font-size: var(--text-xs); cursor: pointer; opacity: 0; }

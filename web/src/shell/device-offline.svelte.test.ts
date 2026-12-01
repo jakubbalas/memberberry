@@ -33,6 +33,31 @@ describe("the desktop offline state", () => {
     expect(message).toBe("The folder Projects is available offline.");
   });
 
+  it("retries a held note at the app's retry route and takes the state it answers with", async () => {
+    const asked: string[] = [];
+    const fetch: typeof globalThis.fetch = (input, init) => {
+      asked.push(`${init?.method ?? "GET"} ${String(input)} ${String(init?.body ?? "")}`);
+      return Promise.resolve(new Response(JSON.stringify({ ...serverVault, downloaded: ["A.md", "B.md"] }), { status: 200 }));
+    };
+    const offline = new DeviceOffline({ vault: "my work", fetch });
+    const message = await offline.retry("B.md");
+    expect([message, asked, offline.snapshot?.downloaded]).toEqual([
+      undefined,
+      ['POST /api/v1/vaults/my%20work/offline/retry {"path":"B.md"}'],
+      ["A.md", "B.md"],
+    ]);
+  });
+
+  it("reports why a retried note is still not synced", async () => {
+    const offline = new DeviceOffline({ vault: "work", fetch: respond(409, { error: "Still not synced: The server would not accept it." }) });
+    expect(await offline.retry("B.md")).toBe("Still not synced: The server would not accept it.");
+  });
+
+  it("says a retry could not be made when the app does not answer", async () => {
+    const offline = new DeviceOffline({ vault: "work", fetch: () => Promise.reject(new Error("down")) });
+    expect(await offline.retry("B.md")).toBe("Memberberry could not try this note again. Try again.");
+  });
+
   it("stops re-reading when its watch is torn down", () => {
     const offline = new DeviceOffline({ vault: "work", fetch: respond(200, serverVault) });
     let cleared: unknown;

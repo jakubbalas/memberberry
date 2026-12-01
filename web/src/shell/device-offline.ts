@@ -225,3 +225,45 @@ export interface Recovery {
   /** Acts on the user's choice; resolves to a message when it was refused. */
   readonly place: (note: RecoveredNote, to?: string) => Promise<string | undefined>;
 }
+
+/** The held note at `path`, if a pass held it back (`SPEC.md` §7.6.10). */
+export function heldAt(snapshot: OfflineSnapshot | undefined, path: string): HeldNote | undefined {
+  return snapshot?.held.find((note) => note.path === path);
+}
+
+/**
+ * Why the note at `path` is out of sync with the server, in words for the user, or
+ * `undefined` when it is not. Out of sync means changes made here the server does not have:
+ * a held note, or a recovered one — the same notes the vault picker counts as not synced.
+ */
+export function outOfSync(snapshot: OfflineSnapshot | undefined, path: string): string | undefined {
+  const held = heldAt(snapshot, path);
+  if (held !== undefined) return `Not synced: ${held.reason}`;
+  if (recoveredAt(snapshot, path) !== undefined) return "Not synced: kept from your offline edits, open it to choose what happens to it";
+  return undefined;
+}
+
+/**
+ * How many out-of-sync notes are under `folder`, so a collapsed folder still shows that
+ * something inside it needs the user.
+ */
+export function outOfSyncUnder(snapshot: OfflineSnapshot | undefined, folder: string): number {
+  if (snapshot === undefined) return 0;
+  const prefix = `${folder}/`;
+  const paths = new Set([...snapshot.held.map((note) => note.path), ...snapshot.recovered.map((note) => note.path)]);
+  let count = 0;
+  for (const path of paths) if (path.startsWith(prefix)) count += 1;
+  return count;
+}
+
+/**
+ * The workspace's line about held notes, or `undefined` when there are none. Recovered notes
+ * have their own line ({@link recoveredNotice}) and a choice instead of a retry.
+ */
+export function heldNotice(snapshot: OfflineSnapshot | undefined): string | undefined {
+  const count = snapshot?.held.length ?? 0;
+  if (count === 0) return undefined;
+  return count === 1
+    ? "1 note isn't synced. It is marked in the list; open its menu to try again."
+    : `${count} notes aren't synced. They are marked in the list; open one's menu to try again.`;
+}

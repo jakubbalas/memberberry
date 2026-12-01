@@ -23,7 +23,7 @@
   import NamePrompt from "./NamePrompt.svelte";
   import { validFolder } from "./folders.js";
   import { readTreeExpansion, writeTreeExpansion, type TreeExpansion } from "./tree-expansion.js";
-  import { actionFor, openable, vaultAction, type OfflineAction, type OfflineSnapshot } from "./device-offline.js";
+  import { actionFor, heldAt, openable, outOfSync, outOfSyncUnder, vaultAction, type OfflineAction, type OfflineSnapshot } from "./device-offline.js";
 
   interface Props {
     readonly catalog: NoteCatalog;
@@ -53,9 +53,11 @@
     readonly offline?: OfflineSnapshot | undefined;
     /** Applies an offline menu entry. */
     readonly onoffline?: (action: OfflineAction) => void;
+    /** Tries a held note again (§7.6.10). */
+    readonly onretry?: (path: string) => void;
   }
 
-  const { catalog, bookmarks, activeNote, onopen, emptyFolders = [], oncreate, onfolder, onopenfolder, showFilenames = false, onfilenames, ondelete, ondeletefolder, onmove, target, expansion, offline, onoffline }: Props = $props();
+  const { catalog, bookmarks, activeNote, onopen, emptyFolders = [], oncreate, onfolder, onopenfolder, showFilenames = false, onfilenames, ondelete, ondeletefolder, onmove, target, expansion, offline, onoffline, onretry }: Props = $props();
 
   let expanded = $state<ReadonlySet<string>>(new Set());
   let cursor = $state(0);
@@ -202,6 +204,11 @@
   /** The offline entry for a menu, as a context-menu action. */
   const offlineActions = (action: OfflineAction | undefined): { label: string; onselect: () => void }[] =>
     action === undefined || onoffline === undefined ? [] : [{ label: action.label, onselect: () => onoffline(action) }];
+  /** "Retry sync" for a held note's menu. */
+  const retryActions = (path: string): { label: string; onselect: () => void }[] =>
+    onretry === undefined || heldAt(offline, path) === undefined ? [] : [{ label: "Retry sync", onselect: () => onretry(path) }];
+  const unsyncedFolderLabel = (count: number): string =>
+    count === 1 ? "1 note inside is not synced" : `${count} notes inside are not synced`;
   const downloaded = (path: string): boolean => offline?.downloaded.includes(path) === true;
   const unavailable = (path: string): boolean => offline !== undefined && !openable(offline, path);
   const label = (row: (typeof rows)[number]): string =>
@@ -422,10 +429,16 @@
             <span class="tree-label"><EmojiText text={label(row)} /></span>
             {#if row.node.kind === "folder"}
               <!-- Shift+F10 / ContextMenu opens this without a tab stop per folder. -->
+              {#if outOfSyncUnder(offline, row.node.path) > 0}
+                <span class="tree-unsynced" title={unsyncedFolderLabel(outOfSyncUnder(offline, row.node.path))}><Icon name="unsynced" /><span class="visually-hidden">{unsyncedFolderLabel(outOfSyncUnder(offline, row.node.path))}</span></span>
+              {/if}
               <button type="button" tabindex="-1" class="icon-button folder-actions row-actions" aria-label={`Folder actions for ${row.node.name}`} title="Folder actions (Shift+F10)" aria-haspopup="menu" aria-expanded={context?.path === row.node.path && context.source === "tree"} onclick={(event) => openContextMenu(event, row.node.path, "folder")}><Icon name="more" /></button>
             {/if}
 
             {#if row.node.kind === "note"}
+              {#if outOfSync(offline, row.node.path) !== undefined}
+                <span class="tree-unsynced" title={outOfSync(offline, row.node.path)}><Icon name="unsynced" /><span class="visually-hidden">{outOfSync(offline, row.node.path)}</span></span>
+              {/if}
               {#if downloaded(row.node.path)}
                 <span class="tree-offline" title="Available offline"><Icon name="offline" /><span class="visually-hidden">Available offline</span></span>
               {:else if unavailable(row.node.path)}
@@ -543,7 +556,7 @@
   }}
   bookmarked={context !== undefined && bookmarks.has(context.path)}
   onbookmark={toggleBookmark}
-  actions={offline === undefined || context === undefined ? [] : offlineActions(actionFor(offline, context.path, "note"))}
+  actions={offline === undefined || context === undefined ? [] : [...retryActions(context.path), ...offlineActions(actionFor(offline, context.path, "note"))]}
   ondismiss={() => (context = undefined)}
 />
 {/if}

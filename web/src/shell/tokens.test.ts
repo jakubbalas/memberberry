@@ -89,6 +89,7 @@ describe("the design-token contract", () => {
       "--text-muted",
       "--accent-primary",
       "--state-warning",
+      "--state-success",
       "--state-danger",
       "--state-conflict",
       "--series-0",

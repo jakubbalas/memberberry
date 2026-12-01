@@ -115,13 +115,14 @@ pub async fn forward(State(state): State<Arc<AppState>>, request: Request, next:
         Ok(response) if tail == "shares" => {
             into_response(response, |body| absolute_share_url(&config.origin, body)).await
         }
-        // why: the note list is upstream's, and a recovered note exists only here; without
-        // it the tree would not show the very notes awaiting the user's choice (§7.6.7).
+        // why: the note list is upstream's, and a recovered note — or one created here that
+        // upstream refused — exists only here; without them the tree would not show the very
+        // notes awaiting the user (§7.6.7, §7.6.10).
         Ok(response) if tail == "notes" && method_was_get => {
-            let recovered = connect_of(&state)
-                .map(|c| c.sync.recovered_of(&slug))
+            let only_here = connect_of(&state)
+                .map(|c| c.sync.only_here_of(&slug))
                 .unwrap_or_default();
-            into_response(response, |body| with_recovered(body, &recovered)).await
+            into_response(response, |body| with_only_here(body, &only_here)).await
         }
         Ok(response) => into_response(response, |body| body).await,
         Err(_) => {
@@ -171,10 +172,10 @@ fn encode_segment(segment: &str) -> String {
     out
 }
 
-/// A note list's JSON with `recovered` notes added, titled by their file name; anything else
-/// as it came.
-fn with_recovered(body: Bytes, recovered: &[String]) -> Bytes {
-    if recovered.is_empty() {
+/// A note list's JSON with the notes only this device has added, titled by their file name;
+/// anything else as it came. A path upstream already lists is not added twice.
+fn with_only_here(body: Bytes, only_here: &[String]) -> Bytes {
+    if only_here.is_empty() {
         return body;
     }
     let Ok(serde_json::Value::Object(mut listing)) = serde_json::from_slice(&body) else {
@@ -183,7 +184,11 @@ fn with_recovered(body: Bytes, recovered: &[String]) -> Bytes {
     let Some(serde_json::Value::Array(notes)) = listing.get_mut("notes") else {
         return body;
     };
-    for path in recovered {
+    let listed: std::collections::BTreeSet<String> = notes
+        .iter()
+        .filter_map(|note| note.get("path")?.as_str().map(str::to_string))
+        .collect();
+    for path in only_here.iter().filter(|path| !listed.contains(*path)) {
         let name = path.rsplit('/').next().unwrap_or(path);
         let title = name.strip_suffix(".md").unwrap_or(name);
         notes.push(serde_json::json!({ "path": path, "title": title, "editable": true }));
@@ -265,9 +270,9 @@ impl Relays {
         outbound: &tokio::sync::mpsc::UnboundedSender<ServerFrame>,
     ) -> bool {
         let slug = frame.vault().to_string();
-        // why: a recovered note exists only on this device (§7.6.7); upstream has no such
-        // note, and must not be asked about it.
-        if connect_of(state).is_some_and(|c| c.sync.is_recovered(&slug, frame.note())) {
+        // why: a recovered note, or one created here that upstream refused, exists only on
+        // this device (§7.6.7); upstream has no such note, and must not be asked about it.
+        if connect_of(state).is_some_and(|c| c.sync.is_only_here(&slug, frame.note())) {
             return false;
         }
         let Some((config, upstream)) = state.forwarded_vault(&slug) else {
@@ -344,7 +349,7 @@ fn open_link(
 // why: a test whose rewritten body is not JSON should fail loudly, not return an error.
 #[allow(clippy::expect_used)]
 mod tests {
-    use super::{Bytes, absolute_share_url, encode_segment, vault_route, with_recovered};
+    use super::{Bytes, absolute_share_url, encode_segment, vault_route, with_only_here};
 
     #[test]
     fn a_created_share_link_is_made_absolute_on_the_vaults_server() {
@@ -365,7 +370,7 @@ mod tests {
     fn a_note_list_gains_the_recovered_notes() {
         let body =
             Bytes::from_static(br#"{"notes":[{"path":"A.md","title":"A"}],"truncated":false}"#);
-        let listed = with_recovered(body, &["Recovered/B (offline edits).md".to_string()]);
+        let listed = with_only_here(body, &["Recovered/B (offline edits).md".to_string()]);
         let value: serde_json::Value = serde_json::from_slice(&listed).expect("json");
         let paths: Vec<&str> = value
             .get("notes")
@@ -381,11 +386,24 @@ mod tests {
     }
 
     #[test]
+    fn a_note_upstream_already_lists_is_not_listed_twice() {
+        let body =
+            Bytes::from_static(br#"{"notes":[{"path":"A.md","title":"A"}],"truncated":false}"#);
+        let listed = with_only_here(body, &["A.md".to_string()]);
+        let value: serde_json::Value = serde_json::from_slice(&listed).expect("json");
+        let count = value
+            .get("notes")
+            .and_then(serde_json::Value::as_array)
+            .map_or(0, Vec::len);
+        assert_eq!(count, 1);
+    }
+
+    #[test]
     fn a_note_list_with_nothing_recovered_or_not_json_is_unchanged() {
         let body = Bytes::from_static(br#"{"notes":[]}"#);
-        assert_eq!(with_recovered(body.clone(), &[]), body);
+        assert_eq!(with_only_here(body.clone(), &[]), body);
         let junk = Bytes::from_static(b"nope");
-        assert_eq!(with_recovered(junk.clone(), &["R.md".to_string()]), junk);
+        assert_eq!(with_only_here(junk.clone(), &["R.md".to_string()]), junk);
     }
 
     #[test]
